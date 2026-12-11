@@ -21,6 +21,7 @@ using DaggerfallConnect.Arena2;
 using DaggerfallWorkshop.Game;
 using DaggerfallWorkshop.Game.Entity;
 using DaggerfallWorkshop.Utility.AssetInjection;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop
 {
@@ -195,9 +196,40 @@ namespace DaggerfallWorkshop
 
         private void Update()
         {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            bool suppressOrientation = DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.MobileBillboardUpdate,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Mobiles);
+#endif
+#if UNITY_EDITOR
+            using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope billboardUpdateTiming =
+                PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                    PortableRuntimeV2MobilePersonTiming.BillboardUpdate))
+            {
+                PortableRuntimeV2MobilePersonDiagnostics.Count(
+                    PortableRuntimeV2MobilePersonCounter.BillboardUpdateCalls);
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.PresentationRenderSource))
+            {
+                PortableRuntimeV2SourceTimings.Count(
+                    PortableRuntimeV2SourceTimingCounter.MobilePersonBillboardUpdateCalls);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.MobilePersonUpdate))
+            {
+#endif
             // Rotate to face camera in game
             if (mainCamera && Application.isPlaying)
             {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                if (!suppressOrientation)
+                {
+#endif
                 // Rotate billboard based on camera facing
                 cameraPosition = mainCamera.transform.position;
                 Vector3 viewDirection = -new Vector3(mainCamera.transform.forward.x, 0, mainCamera.transform.forward.z);
@@ -205,18 +237,55 @@ namespace DaggerfallWorkshop
 
                 // Orient based on camera position
                 UpdateOrientation();
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                }
+#endif
 
                 // Tick animations
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                if (!DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.MobileBillboardAnimation,
+                    this,
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Mobiles))
+                {
+#endif
+#if UNITY_EDITOR
+                using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope animationTiming =
+                    PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                        PortableRuntimeV2MobilePersonTiming.BillboardAnimationAdvance))
+                {
+                    PortableRuntimeV2MobilePersonDiagnostics.Count(
+                        PortableRuntimeV2MobilePersonCounter.BillboardAnimationAdvanceCalls);
+#endif
                 animTimer += Time.deltaTime;
                 if (animTimer > 1f / animSpeed)
                 {
+#if UNITY_EDITOR
+                    PortableRuntimeV2MobilePersonDiagnostics.Count(
+                        PortableRuntimeV2MobilePersonCounter.BillboardAnimationFrameAdvances);
+#endif
                     if (++currentFrame >= stateAnims[0].NumFrames)
                         currentFrame = 0;
 
                     UpdatePerson(lastOrientation);
                     animTimer = 0;
                 }
+#if UNITY_EDITOR
+                }
+#endif
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                }
+#endif
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
+#if UNITY_EDITOR
+            }
+#endif
         }
 
         #endregion
@@ -409,9 +478,55 @@ namespace DaggerfallWorkshop
 
         private void UpdateOrientation()
         {
+#if UNITY_EDITOR
+            using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope orientationTiming =
+                PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                    PortableRuntimeV2MobilePersonTiming.BillboardOrientation))
+            {
+                PortableRuntimeV2MobilePersonDiagnostics.Count(
+                    PortableRuntimeV2MobilePersonCounter.BillboardOrientationCalls);
+#endif
             Transform parent = transform.parent;
             if (parent == null)
                 return;
+
+            bool isIdle = currentAnimState == AnimStates.Idle;
+#if UNITY_EDITOR
+            PortableRuntimeV2MobilePersonDiagnostics.TimingScope idleOrientationTiming = default(
+                PortableRuntimeV2MobilePersonDiagnostics.TimingScope);
+            if (isIdle)
+            {
+                idleOrientationTiming = PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                    PortableRuntimeV2MobilePersonTiming.BillboardIdleOrientation);
+                PortableRuntimeV2MobilePersonDiagnostics.Count(
+                    PortableRuntimeV2MobilePersonCounter.BillboardIdleOrientationCalls);
+            }
+#endif
+            bool requiresIdleRefresh = false;
+            if (isIdle &&
+                PortableRuntimeV2MobilePersonBillboardOptimization.TryGetIdleOrientationFastPath(
+                    PortableRuntimeV2MobilePersonBillboardOptimization.Enabled,
+                    isIdle,
+                    lastOrientation,
+                    out requiresIdleRefresh))
+            {
+#if UNITY_EDITOR
+                PortableRuntimeV2MobilePersonDiagnostics.Count(
+                    PortableRuntimeV2MobilePersonCounter.BillboardIdleOrientationFastPathCalls);
+#endif
+                if (requiresIdleRefresh)
+                {
+#if UNITY_EDITOR
+                    PortableRuntimeV2MobilePersonDiagnostics.Count(
+                        PortableRuntimeV2MobilePersonCounter.BillboardIdleOrientationForcedRefreshes);
+#endif
+                    UpdatePerson(0);
+                }
+#if UNITY_EDITOR
+                idleOrientationTiming.Dispose();
+#endif
+                return;
+            }
 
             // Get direction normal to camera, ignore y axis
             Vector3 dir = Vector3.Normalize(
@@ -433,11 +548,32 @@ namespace DaggerfallWorkshop
 
             // Change person to this orientation
             if (orientation != lastOrientation)
+            {
+#if UNITY_EDITOR
+                if (isIdle && orientation != 0)
+                    PortableRuntimeV2MobilePersonDiagnostics.Count(
+                        PortableRuntimeV2MobilePersonCounter.BillboardIdleOrientationRedundantRefreshes);
+#endif
                 UpdatePerson(orientation);
+            }
+#if UNITY_EDITOR
+            idleOrientationTiming.Dispose();
+#endif
+#if UNITY_EDITOR
+            }
+#endif
         }
 
         private void UpdatePerson(int orientation)
         {
+#if UNITY_EDITOR
+            using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope updatePersonTiming =
+                PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                    PortableRuntimeV2MobilePersonTiming.BillboardUpdatePerson))
+            {
+                PortableRuntimeV2MobilePersonDiagnostics.Count(
+                    PortableRuntimeV2MobilePersonCounter.BillboardUpdatePersonCalls);
+#endif
             if (stateAnims == null || stateAnims.Length == 0)
                 return;
 
@@ -512,6 +648,9 @@ namespace DaggerfallWorkshop
 
             // Assign new orientation
             lastOrientation = orientation;
+#if UNITY_EDITOR
+            }
+#endif
         }
 
         private MobileAnimation[] GetStateAnims(AnimStates state)

@@ -27,6 +27,9 @@ using DaggerfallWorkshop.Game.MagicAndEffects;
 using DaggerfallWorkshop.Game.MagicAndEffects.MagicEffects;
 using UnityEngine.Localization.Settings;
 using static DaggerfallWorkshop.Game.UserInterface.BaseScreenComponent;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS || PORTABLE_RUNTIME_V2_OPTIMIZATION_MANAGER_DIAGNOSTIC
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Game
 {
@@ -412,6 +415,21 @@ namespace DaggerfallWorkshop.Game
 
         void Update()
         {
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_OPTIMIZATION_MANAGER_DIAGNOSTIC
+            if (PortableRuntimeV2OptimizationManager.OwnsStartupInterface)
+                return;
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.InputUi))
+            {
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.UiUpdate))
+            {
+#endif
             // HUD is always first window on stack when ready
             if (dfUnity.IsPathValidated && !hudSetup)
             {
@@ -449,10 +467,26 @@ namespace DaggerfallWorkshop.Game
             // Clear key state every frame
             lastCharacterTyped = (char)0;
             lastKeyCode = KeyCode.None;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         void OnGUI()
         {
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_OPTIMIZATION_MANAGER_DIAGNOSTIC
+            if (PortableRuntimeV2OptimizationManager.OwnsStartupInterface)
+                return;
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.InputUi))
+            {
+#endif
             // Set depth of GUI to appear on top of other elements
             GUI.depth = 0;
 
@@ -508,11 +542,24 @@ namespace DaggerfallWorkshop.Game
                 {
                     RenderTexture.active = oldRT;
                 }
+
+                // A stick-owned pointer survives the native list rule that
+                // clears cursorVisible on A; D-pad ownership and the world
+                // are excluded inside the method.
+                if (InputManager.Instance != null)
+                    InputManager.Instance.DrawStickOwnedCursor();
             }
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         public void OnKeyPress(KeyCode key, bool down)
         {
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_OPTIMIZATION_MANAGER_DIAGNOSTIC
+            if (PortableRuntimeV2OptimizationManager.OwnsStartupInterface)
+                return;
+#endif
             KeyEvent.type = down ? EventType.KeyDown : EventType.KeyUp;
             KeyEvent.keyCode = key;
 
@@ -1374,8 +1421,24 @@ namespace DaggerfallWorkshop.Game
             return messageBox;
         }
 
+        // Every solid white fill is byte-identical, yet each UI component used
+        // to allocate its own copy and DFU discards list items, windows and
+        // panels without destroying them. That left a 1x1 or 8x8 texture behind
+        // for every discarded component on every window rebuild. White is the
+        // only colour DFU asks for here, so it is shared per dimension; any
+        // other colour still gets its own allocation.
+        static readonly Dictionary<int, Texture2D> solidWhiteTextures = new Dictionary<int, Texture2D>();
+
         public static Texture2D CreateSolidTexture(Color color, int dim)
         {
+            bool white = color == Color.white;
+            if (white)
+            {
+                Texture2D shared;
+                if (solidWhiteTextures.TryGetValue(dim, out shared) && shared != null)
+                    return shared;
+            }
+
             Texture2D texture = null;
 
             texture = new Texture2D(dim, dim);
@@ -1387,6 +1450,9 @@ namespace DaggerfallWorkshop.Game
             texture.SetPixels32(colors);
             texture.Apply(false, true);
             texture.filterMode = FilterMode.Point;
+
+            if (white)
+                solidWhiteTextures[dim] = texture;
 
             return texture;
         }

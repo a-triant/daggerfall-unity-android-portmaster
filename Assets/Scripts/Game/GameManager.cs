@@ -26,6 +26,9 @@ using DaggerfallWorkshop.Game.Questing;
 using DaggerfallWorkshop.Game.Guilds;
 using DaggerfallWorkshop.Game.MagicAndEffects;
 using UnityEngine.Rendering.PostProcessing;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Game
 {
@@ -489,11 +492,48 @@ namespace DaggerfallWorkshop.Game
 
         void FixedUpdate()
         {
+#if UNITY_EDITOR
+            using DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.Scope fixedUpdateAttributionTiming =
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.BeginScope(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.GameManager);
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.Coordinator))
+            {
+                PortableRuntimeV2SourceTimings.RecordFixedUpdateStep();
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.GameManagerFixedUpdate))
+            {
+            PortableRuntimeV2FrameWorkDiagnostics.RecordFixedUpdateStep();
+#endif
+#if UNITY_EDITOR
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution
+                .ShouldSuppressMeaningfulWork(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.GameManager))
+            {
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.GameManagerFixedUpdate);
+                return;
+            }
+#endif
             if (!IsPlayingGame())
             {
                 classicUpdate = false;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.GameManagerFixedUpdate);
+#endif
                 return;
             }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordMeaningfulWork(
+                PortableRuntimeV2FrameWorkSubsystem.GameManagerFixedUpdate);
+#endif
 
             // Update timer that approximates the timing of original Daggerfall's game update loop
             classicUpdateTimer += Time.deltaTime;
@@ -504,13 +544,48 @@ namespace DaggerfallWorkshop.Game
             }
             else
                 classicUpdate = false;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         void Update()
         {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.GameManagerUpdate,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Count))
+                return;
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.Coordinator))
+            {
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.GameManagerUpdate))
+            {
+#endif
             // Don't process game manager input messages when game not running
             if (!IsPlayingGame())
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.GameManagerUpdate);
+#endif
                 return;
+            }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordMeaningfulWork(
+                PortableRuntimeV2FrameWorkSubsystem.GameManagerUpdate);
+#endif
 
             // Post message to open options dialog on escape during gameplay
             if (InputManager.Instance.ActionComplete(InputManager.Actions.Escape))
@@ -584,6 +659,12 @@ namespace DaggerfallWorkshop.Game
                     });
                 }
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         #endregion
@@ -739,6 +820,9 @@ namespace DaggerfallWorkshop.Game
         /// <returns>Number of this enemy type.</returns>
         public int HowManyEnemiesOfType(MobileTypes type, bool stopLookingIfFound = false, bool includingPacified = false)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2DungeonEnemyRootCulling.WakeAllForWorldMutation();
+#endif
             int numberOfEnemies = 0;
             foreach (DaggerfallEntityBehaviour entityBehaviour in ActiveGameObjectDatabase.GetActiveEnemyBehaviours())
             { 
@@ -792,6 +876,9 @@ namespace DaggerfallWorkshop.Game
         /// </summary>
         public void MakeEnemiesHostile()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2DungeonEnemyRootCulling.WakeAllForWorldMutation();
+#endif
             foreach (DaggerfallEntityBehaviour entityBehaviour in ActiveGameObjectDatabase.GetActiveEnemyBehaviours())
             { 
                 if (entityBehaviour.EntityType == EntityTypes.EnemyMonster || entityBehaviour.EntityType == EntityTypes.EnemyClass)
@@ -862,6 +949,8 @@ namespace DaggerfallWorkshop.Game
                 QualitySettings.shadowDistance = DaggerfallUnity.Settings.ExteriorShadowDistance;
             else
                 QualitySettings.shadowDistance = Instance.initialQualitySettingsShadowDistance;
+
+            PortableRuntimeV2RK3326Profile.ReapplyShadowQuality();
         }
 
         /// <summary>
@@ -885,6 +974,8 @@ namespace DaggerfallWorkshop.Game
                     QualitySettings.shadowResolution = ShadowResolution.VeryHigh;
                     break;
             }
+
+            PortableRuntimeV2RK3326Profile.ReapplyShadowQuality();
         }
         /// <summary>
         /// Applies screen orientation setting.

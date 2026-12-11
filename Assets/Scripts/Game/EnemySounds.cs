@@ -13,6 +13,9 @@ using UnityEngine;
 using System.Collections;
 using DaggerfallWorkshop.Utility;
 using DaggerfallWorkshop.Game.Entity;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Game
 {
@@ -77,6 +80,40 @@ namespace DaggerfallWorkshop.Game
 
         void FixedUpdate()
         {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.EnemySounds,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Enemies))
+                return;
+#endif
+#if UNITY_EDITOR
+            using DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.Scope fixedUpdateAttributionTiming =
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.BeginScope(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.EnemySounds);
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.EntitiesAiEffects))
+            {
+                PortableRuntimeV2SourceTimings.Count(
+                    PortableRuntimeV2SourceTimingCounter.EnemySoundsCalls);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordCallback(
+                PortableRuntimeV2FrameWorkSubsystem.EnemyAiFixedUpdate);
+#endif
+#if UNITY_EDITOR
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution
+                .ShouldSuppressMeaningfulWork(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.EnemySounds))
+            {
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.EnemyAiFixedUpdate);
+                return;
+            }
+#endif
             if (IsReady() && player)
             {
                 directionToPlayer = player.transform.position - transform.position;
@@ -97,6 +134,9 @@ namespace DaggerfallWorkshop.Game
                 PlayAttractSound();
                 StartWaiting();
             }
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         public void PlayAttackSound()
@@ -235,7 +275,18 @@ namespace DaggerfallWorkshop.Game
             // Only checks when enemy plays attract sound, so not very expensive.
             RaycastHit hit;
             Ray ray = new Ray(transform.position, directionToPlayer);
-            if (Physics.Raycast(ray, out hit, 100000, DFULayerMasks.CorporealMask))
+            bool attractOcclusionHit = Physics.Raycast(ray, out hit, 100000, DFULayerMasks.CorporealMask);
+#if UNITY_EDITOR
+            PortableRuntimeV2EnemyPhysicsQueryDiagnostics.Record(
+                PortableRuntimeV2EnemyPhysicsQuerySite.SoundsAttractOcclusionRay,
+                PortableRuntimeV2EnemyPhysicsQueryReason.Default,
+                this,
+                GameManager.Instance != null ? GameManager.Instance.PlayerEntityBehaviour : null,
+                attractOcclusionHit,
+                PortableRuntimeV2EnemyPhysicsQueryKind.Ray,
+                ray.origin, Vector3.zero, ray.direction, 100000f, 0f, DFULayerMasks.CorporealMask);
+#endif
+            if (attractOcclusionHit)
             {
                 // Ignore player hit
                 if (hit.transform.gameObject == player)

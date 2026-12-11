@@ -121,6 +121,14 @@ namespace DaggerfallWorkshop.Game.Questing
 
         #region Unity
 
+        private void Awake()
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyDormancy.Wake(this);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyDormancy.NotifyActorLifecycleChanged();
+#endif
+        }
+
         private void Start()
         {
             // Cache target resource

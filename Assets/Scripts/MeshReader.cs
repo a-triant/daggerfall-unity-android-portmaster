@@ -21,6 +21,10 @@ using DaggerfallConnect;
 using DaggerfallConnect.Utility;
 using DaggerfallConnect.Arena2;
 using DaggerfallWorkshop.Utility;
+using DaggerfallWorkshop.PortableRuntimeV2;
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_FAR_MESH_STAGE_TRACE
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop
 {
@@ -37,6 +41,77 @@ namespace DaggerfallWorkshop
         Arch3dFile arch3dFile = null;
 
         Dictionary<int, ModelData> modelDict = new Dictionary<int, ModelData>();
+        Dictionary<long, Mesh> meshDict = new Dictionary<long, Mesh>(512);
+        HashSet<int> meshIds = new HashSet<int>();
+
+        // Last-request timestamps for the model and mesh caches. They let the
+        // port evict content of locations the player has left without touching
+        // anything a live renderer still draws (see PruneInactive).
+        Dictionary<int, float> modelAccessTime = new Dictionary<int, float>();
+        Dictionary<long, float> meshAccessTime = new Dictionary<long, float>();
+
+        /// <summary>
+        /// Default age after which an unused, unreferenced cached model may be
+        /// evicted. Generous on purpose: a visited city must be long gone
+        /// before its geometry is dropped, so a return trip does not re-parse
+        /// what is still in use.
+        /// </summary>
+        public const float DefaultPruneThresholdSeconds = 180f;
+
+        internal int CachedModelCount { get { return modelDict.Count; } }
+        internal int CachedMeshCount { get { return meshDict.Count; } }
+
+        /// <summary>
+        /// True when this Mesh belongs to the shared per-model cache. Those must
+        /// stay readable: later blocks, automap copies and cookers read them.
+        /// </summary>
+        internal bool IsSharedMesh(Mesh mesh)
+        {
+            return mesh != null && meshIds.Contains(mesh.GetInstanceID());
+        }
+
+        /// <summary>
+        /// Bounded estimate of the managed bytes held by cached ModelData.
+        /// Diagnostic only: it never evicts or mutates a cached model.
+        /// </summary>
+        public long EstimatedModelDataBytes
+        {
+            get
+            {
+                long bytes = 0;
+                foreach (ModelData model in modelDict.Values)
+                    bytes += EstimateModelDataBytes(model);
+                return bytes;
+            }
+        }
+
+        /// <summary>
+        /// Estimates one ModelData: the parsed arrays the cache keeps alive plus
+        /// the retained native DFMesh geometry. Element sizes are 12/12/8/4/16/56
+        /// bytes and the fixed allowance covers struct and array headers, so this
+        /// is an upper-bound-style approximation, not an exact figure.
+        /// </summary>
+        public static long EstimateModelDataBytes(ModelData model)
+        {
+            long bytes = 96;
+            if (model.Vertices != null)
+                bytes += (long)model.Vertices.Length * 12L;
+            if (model.Normals != null)
+                bytes += (long)model.Normals.Length * 12L;
+            if (model.UVs != null)
+                bytes += (long)model.UVs.Length * 8L;
+            if (model.Indices != null)
+                bytes += (long)model.Indices.Length * 4L;
+            if (model.SubMeshes != null)
+                bytes += (long)model.SubMeshes.Length * 16L;
+            if (model.Doors != null)
+                bytes += (long)model.Doors.Length * 56L;
+            if (model.DFMesh.TotalVertices > 0)
+                bytes += (long)model.DFMesh.TotalVertices * 12L;
+            if (model.DFMesh.TotalTriangles > 0)
+                bytes += (long)model.DFMesh.TotalTriangles * 96L;
+            return bytes;
+        }
 
         #endregion
 
@@ -76,6 +151,21 @@ namespace DaggerfallWorkshop
 
         #endregion
 
+        #region Unity
+
+        void Start()
+        {
+            // This port never generates normal maps (MaterialReader.GenerateNormals
+            // is false and the RK3326 shaders are unlit/simple), so the tangent
+            // stream is dead weight: 16 bytes on every vertex, duplicated once
+            // more by the readable CPU copy of each shared mesh.
+            DaggerfallUnity unity = DaggerfallUnity.Instance;
+            if (unity != null && unity.MaterialReader != null && !unity.MaterialReader.GenerateNormals)
+                AddMeshTangents = false;
+        }
+
+        #endregion
+
         #region Public Methods
 
         /// <summary>
@@ -98,6 +188,17 @@ namespace DaggerfallWorkshop
             if (modelDict.ContainsKey((int)id))
             {
                 modelData = modelDict[(int)id];
+                modelAccessTime[(int)id] = Time.realtimeSinceStartup;
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_FAR_MESH_STAGE_TRACE
+                PortableRuntimeV2FarMeshStageTrace.RecordDecodedModel(
+                    id,
+                    arch3dFile.GetRecordIndex(id),
+                    modelData.DFMesh);
+                PortableRuntimeV2FarMeshStageTrace.RecordLoadedModel(
+                    id,
+                    modelData,
+                    dfUnity.MaterialReader);
+#endif
                 return true;
             }
 
@@ -110,14 +211,24 @@ namespace DaggerfallWorkshop
             DFMesh dfMesh = arch3dFile.GetMesh(index);
             if (dfMesh.TotalVertices == 0)
                 return false;
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_FAR_MESH_STAGE_TRACE
+            PortableRuntimeV2FarMeshStageTrace.RecordDecodedModel(id, index, dfMesh);
+#endif
 
             // Load mesh data
             modelData.DFMesh = dfMesh;
             LoadVertices(ref modelData, GlobalScale);
             LoadIndices(ref modelData);
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_FAR_MESH_STAGE_TRACE
+            PortableRuntimeV2FarMeshStageTrace.RecordLoadedModel(
+                id,
+                modelData,
+                dfUnity.MaterialReader);
+#endif
 
             // Add to cache
             modelDict.Add((int)id, modelData);
+            modelAccessTime[(int)id] = Time.realtimeSinceStartup;
 
             return true;
         }
@@ -178,6 +289,20 @@ namespace DaggerfallWorkshop
             }
 
             // Create mesh
+            // The same model appears many times per location. Sharing one Mesh
+            // per (model, tangents, lightmapUVs) instead of building a copy for
+            // every renderer is both a memory and a build-time win; a dungeon
+            // used to allocate ~3500 meshes for ~300 distinct models.
+            long meshKey = ((long)modelID << 2) |
+                (solveTangents ? 2L : 0L) |
+                (lightmapUVs ? 1L : 0L);
+            Mesh cachedMesh;
+            if (meshDict.TryGetValue(meshKey, out cachedMesh) && cachedMesh != null)
+            {
+                meshAccessTime[meshKey] = Time.realtimeSinceStartup;
+                return cachedMesh;
+            }
+
             Mesh mesh = new Mesh();
             mesh.name = modelID.ToString();
             mesh.vertices = model.Vertices;
@@ -201,7 +326,11 @@ namespace DaggerfallWorkshop
             if (solveTangents) TangentSolver(mesh);
             if (lightmapUVs) AddLightmapUVs(mesh);
             mesh.RecalculateBounds();
-            
+
+            meshDict[meshKey] = mesh;
+            meshAccessTime[meshKey] = Time.realtimeSinceStartup;
+            meshIds.Add(mesh.GetInstanceID());
+
             return mesh;
         }
 
@@ -281,6 +410,9 @@ namespace DaggerfallWorkshop
             if (solveTangents) TangentSolver(mesh);
             if (lightmapUVs) AddLightmapUVs(mesh);
             mesh.RecalculateBounds();
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_FAR_MESH_STAGE_TRACE
+            PortableRuntimeV2FarMeshStageTrace.RecordFinalUnityMesh(mesh);
+#endif
 
             return mesh;
         }
@@ -577,8 +709,129 @@ namespace DaggerfallWorkshop
         public void ClearCache()
         {
             modelDict.Clear();
+            // Shared per-model meshes are only forgotten here, never destroyed:
+            // renderers of the location being retired may still reference them
+            // until UnloadUnusedAssets runs.
+            meshDict.Clear();
+            meshIds.Clear();
+            modelAccessTime.Clear();
+            meshAccessTime.Clear();
             if (arch3dFile != null)
                 arch3dFile.DiscardAllRecords();
+        }
+
+        /// <summary>
+        /// Drops cached models and shared meshes that are both older than
+        /// thresholdSeconds and not referenced by any live renderer.
+        ///
+        /// This is the port's answer to "the model cache never shrinks": the
+        /// cache is keyed by model record only, so without an age check the
+        /// geometry of every visited location stays until the process ends.
+        /// The live-renderer check is what makes it safe. A mesh a MeshFilter
+        /// still draws is never evicted, so a model cannot be re-parsed into a
+        /// duplicate while a renderer still holds the old instance (the failure
+        /// The earlier revision measured when the cache was pruned blindly).
+        /// </summary>
+        /// <returns>Number of evicted models (meshes evicted with them).</returns>
+        public int PruneInactive(float thresholdSeconds)
+        {
+            if (thresholdSeconds <= 0f)
+                return 0;
+
+            float now = Time.realtimeSinceStartup;
+
+            // Anything a renderer still draws is live, no matter how old.
+            HashSet<int> liveMeshes = new HashSet<int>();
+            MeshFilter[] filters = Resources.FindObjectsOfTypeAll<MeshFilter>();
+            for (int i = 0; i < filters.Length; i++)
+            {
+                MeshFilter filter = filters[i];
+                if (filter == null)
+                    continue;
+                Mesh mesh = filter.sharedMesh;
+                if (mesh != null)
+                    liveMeshes.Add(mesh.GetInstanceID());
+            }
+
+            // Evict old, unreferenced shared meshes first.
+            List<long> staleMeshes = null;
+            foreach (KeyValuePair<long, Mesh> pair in meshDict)
+            {
+                Mesh mesh = pair.Value;
+                if (mesh != null && liveMeshes.Contains(mesh.GetInstanceID()))
+                    continue;
+
+                float lastAccess;
+                if (!meshAccessTime.TryGetValue(pair.Key, out lastAccess))
+                    lastAccess = 0f;
+                if (mesh != null && now - lastAccess < thresholdSeconds)
+                    continue;
+
+                if (staleMeshes == null)
+                    staleMeshes = new List<long>();
+                staleMeshes.Add(pair.Key);
+            }
+
+            int evictedMeshes = 0;
+            if (staleMeshes != null)
+            {
+                for (int i = 0; i < staleMeshes.Count; i++)
+                {
+                    long key = staleMeshes[i];
+                    Mesh mesh;
+                    if (meshDict.TryGetValue(key, out mesh) && mesh != null)
+                        meshIds.Remove(mesh.GetInstanceID());
+                    meshDict.Remove(key);
+                    meshAccessTime.Remove(key);
+                    evictedMeshes++;
+                }
+            }
+
+            // Models whose mesh survived (a live renderer uses it) must stay:
+            // the next GetMesh call would otherwise rebuild a second instance.
+            HashSet<int> modelsWithLiveMeshes = new HashSet<int>();
+            foreach (long key in meshDict.Keys)
+                modelsWithLiveMeshes.Add((int)(key >> 2));
+
+            List<int> staleModels = null;
+            foreach (KeyValuePair<int, ModelData> pair in modelDict)
+            {
+                if (modelsWithLiveMeshes.Contains(pair.Key))
+                    continue;
+
+                float lastAccess;
+                if (!modelAccessTime.TryGetValue(pair.Key, out lastAccess))
+                    lastAccess = 0f;
+                if (now - lastAccess < thresholdSeconds)
+                    continue;
+
+                if (staleModels == null)
+                    staleModels = new List<int>();
+                staleModels.Add(pair.Key);
+            }
+
+            int evictedModels = 0;
+            if (staleModels != null)
+            {
+                for (int i = 0; i < staleModels.Count; i++)
+                {
+                    int modelId = staleModels[i];
+                    // Drop the parsed ARCH3D record of exactly this model so its
+                    // native geometry is released too. Records of models that
+                    // survived the check above are left untouched.
+                    if (arch3dFile != null)
+                    {
+                        int recordIndex = arch3dFile.GetRecordIndex((uint)modelId);
+                        if (recordIndex >= 0)
+                            arch3dFile.DiscardRecord(recordIndex);
+                    }
+                    modelDict.Remove(modelId);
+                    modelAccessTime.Remove(modelId);
+                    evictedModels++;
+                }
+            }
+
+            return evictedModels;
         }
 
         #endregion
@@ -603,7 +856,7 @@ namespace DaggerfallWorkshop
             // Ensure reader is created
             if (arch3dFile == null)
             {
-                arch3dFile = new Arch3dFile(Path.Combine(dfUnity.Arena2Path, Arch3dFile.Filename), FileUsage.UseMemory, true);
+                arch3dFile = new Arch3dFile(Path.Combine(dfUnity.Arena2Path, Arch3dFile.Filename), PortableRuntimeV2MemoryPolicy.Arch3dUsage, true);
             }
 
             return true;

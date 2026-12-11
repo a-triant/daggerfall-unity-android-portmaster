@@ -14,6 +14,7 @@ using System.Linq;
 using System.Collections.Generic;
 using UnityEngine;
 using DaggerfallWorkshop.Game.UserInterface;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 {
@@ -54,6 +55,8 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         List<Panel> pages = new List<Panel>();
         List<Button> pagesButton = new List<Button>();
         Panel bar = new Panel();
+        readonly HashSet<TextLabel> scaledLabels = new HashSet<TextLabel>();
+        readonly HashSet<ListBox> scaledLists = new HashSet<ListBox>();
 
         // Colors
         Color backgroundColor           = new Color(0, 0, 0, 0.7f);
@@ -215,6 +218,10 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             closeButton.OnMouseClick += CloseButton_OnMouseClick;
             closeButton.Hotkey = DaggerfallShortcut.GetBinding(DaggerfallShortcut.Buttons.GameSetupClose);
             NativePanel.Components.Add(closeButton);
+
+            PortableRuntimeV2UiTextScale.Apply(NativePanel,
+                PortableRuntimeV2UiTextScale.AdvancedFactor,
+                scaledLabels, scaledLists);
         }
 
         public override void Update()

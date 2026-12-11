@@ -33,7 +33,17 @@ namespace DaggerfallWorkshop
         public bool QuestSpawn
         {
             get { return questSpawn; }
-            set { questSpawn = value; }
+            set
+            {
+                if (questSpawn == value)
+                    return;
+
+                questSpawn = value;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (value)
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyDormancy.Wake(this);
+#endif
+            }
         }
 
         /// <summary>
@@ -48,6 +58,16 @@ namespace DaggerfallWorkshop
 
             // Register GameObject as Enemy object
             ActiveGameObjectDatabase.RegisterEnemy(gameObject);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyDormancy.NotifyActorLifecycleChanged();
+#endif
+        }
+
+        private void OnDestroy()
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyDormancy.NotifyActorLifecycleChanged();
+#endif
         }
 
         private void Start()

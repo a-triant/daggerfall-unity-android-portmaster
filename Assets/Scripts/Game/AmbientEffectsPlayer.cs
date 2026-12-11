@@ -12,6 +12,9 @@
 using UnityEngine;
 using System.Collections;
 using DaggerfallWorkshop.Game.UserInterfaceWindows;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Game
 {
@@ -107,6 +110,16 @@ namespace DaggerfallWorkshop.Game
 
         void Update()
         {
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.TimeQuestAudioWeatherResource))
+            {
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordCallback(
+                PortableRuntimeV2FrameWorkSubsystem.WeatherUpdate);
+#endif
             if (IsMuted)
                 return;
 
@@ -188,6 +201,9 @@ namespace DaggerfallWorkshop.Game
             // Update sound volume
             if (loopAudioSource.isPlaying)
                 loopAudioSource.volume = loopVolumeScale * DaggerfallUnity.Settings.SoundVolume;
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         #region Private Methods

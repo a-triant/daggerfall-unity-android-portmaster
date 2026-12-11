@@ -17,6 +17,9 @@ using DaggerfallWorkshop.Utility;
 using Unity.Collections;
 using Unity.Jobs;
 using System.Collections.Generic;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop
 {
@@ -147,6 +150,10 @@ namespace DaggerfallWorkshop
         /// <returns>JobHandle of the scheduled jobs</returns>
         public JobHandle BeginMapPixelDataUpdate(ITerrainTexturing terrainTexturing = null)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.BeginStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BeginMapPixelDataUpdate);
+#endif
             // Get basic terrain data.
             MapData = TerrainHelper.GetMapPixelData(dfUnity.ContentReader, MapPixelX, MapPixelY);
 
@@ -197,6 +204,11 @@ namespace DaggerfallWorkshop
             // Update tile map for shader.
             JobHandle updateTileMapJobHandle = TerrainHelper.ScheduleUpdateTileMapDataJob(ref MapData, assignTilesJobHandle);
             JobHandle.ScheduleBatchedJobs();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BeginMapPixelDataUpdate);
+            PortableRuntimeV2TerrainTransitionDiagnostic.RecordJobScheduled();
+#endif
             return updateTileMapJobHandle;
         }
 
@@ -206,6 +218,10 @@ namespace DaggerfallWorkshop
         /// <param name="terrainTexturing">Instance of ITerrainTexturing implementation class to use.</param>
         public void CompleteMapPixelDataUpdate(ITerrainTexturing terrainTexturing = null)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.BeginStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.CompleteMapPixelDataUpdate);
+#endif
             // Convert heightmap data back to standard managed 2d array.
             MapData.heightmapSamples = new float[heightmapDim, heightmapDim];
             for (int i = 0; i < MapData.heightmapData.Length; i++)
@@ -256,6 +272,10 @@ namespace DaggerfallWorkshop
                 MapData.avgMaxHeight.Dispose();
             if (MapData.tileMap.IsCreated)
                 MapData.tileMap.Dispose();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.CompleteMapPixelDataUpdate);
+#endif
         }
 
         /// <summary>
@@ -264,6 +284,10 @@ namespace DaggerfallWorkshop
         /// </summary>
         public void PromoteTerrainData()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.BeginStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.PromoteTerrainData);
+#endif
             // Basemap not used and is just pushed far away
             const float basemapDistance = 10000f;
             int heightmapDimension = dfUnity.TerrainSampler.HeightmapDimension;
@@ -288,27 +312,68 @@ namespace DaggerfallWorkshop
 
                 // Apply terrain data
                 terrain.terrainData = terrainData;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                PortableRuntimeV2TerrainTransitionDiagnostic.BeginStage(
+                    PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.TerrainColliderPromotion);
+#endif
                 terrain.GetComponent<TerrainCollider>().terrainData = terrainData;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                    PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.TerrainColliderPromotion);
+#endif
                 terrain.basemapDistance = basemapDistance;
                 terrain.heightmapPixelError = heightMapPixelError;
             }
 
             // Promote tileMap
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.BeginStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.TerrainTileMapUpload);
+#endif
             tileMapTexture.SetPixels32(TileMap);
             tileMapTexture.Apply(false);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.TerrainTileMapUpload);
+#endif
 
             // Promote material
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.BeginStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.TerrainMaterialPromotion);
+#endif
             var terrainMaterialData = new TerrainMaterialData(terrainMaterial, terrain.terrainData, tileMapTexture, currentWorldClimate);
             dfUnity.TerrainMaterialProvider.PromoteMaterial(this, terrainMaterialData);
             terrain.materialTemplate = terrainMaterial;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.TerrainMaterialPromotion);
+#endif
 
             // Promote heights
             Vector3 size = terrain.terrainData.size;
             terrain.terrainData.size = new Vector3(size.x, dfUnity.TerrainSampler.MaxTerrainHeight * TerrainScale, size.z);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.BeginStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.TerrainSetHeights);
+#endif
             terrain.terrainData.SetHeights(0, 0, MapData.heightmapSamples);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.TerrainSetHeights);
+#endif
+
+            // Terrain slots are pooled and can retain the same TerrainData
+            // instance while their map-pixel heights change. Any future
+            // visibility proof over terrain must be invalidated on promotion.
+            PortableRuntimeV2RK3326Profile.InvalidateVisibility();
 
             // Raise event
             RaiseOnPromoteTerrainDataEvent(terrain.terrainData);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.PromoteTerrainData);
+#endif
         }
 
         /// <summary>
@@ -316,8 +381,23 @@ namespace DaggerfallWorkshop
         /// </summary>
         public void UpdateNeighbours()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.BeginStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.TerrainUpdateNeighbours);
+#endif
             Terrain terrain = GetComponent<Terrain>();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.BeginStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.TerrainSetNeighbors);
+#endif
             terrain.SetNeighbors(LeftNeighbour, TopNeighbour, RightNeighbour, BottomNeighbour);
+            PortableRuntimeV2RK3326Profile.InvalidateVisibility();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.TerrainSetNeighbors);
+            PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.TerrainUpdateNeighbours);
+#endif
         }
 
         #region Editor Support

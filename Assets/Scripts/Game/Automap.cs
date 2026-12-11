@@ -1911,6 +1911,7 @@ namespace DaggerfallWorkshop.Game
         /// </summary>
         private void CreateDungeonGeometryForAutomap()
         {
+            System.Diagnostics.Stopwatch automapBuild = System.Diagnostics.Stopwatch.StartNew();
             DFLocation location = GameManager.Instance.PlayerGPS.CurrentLocation;
             String newGeometryName = DaggerfallDungeon.GetSceneName(location);
 
@@ -1972,6 +1973,20 @@ namespace DaggerfallWorkshop.Game
 
             // inject all materials of automap geometry with automap shader and reset MeshRenderer enabled state (this is used for the discovery mechanism)
             RaiseOnInjectMeshAndMaterialPropertiesEvent();
+
+            automapBuild.Stop();
+            int automapRenderers = 0;
+            int automapColliders = 0;
+            if (gameobjectGeometry != null)
+            {
+                automapRenderers = gameobjectGeometry.GetComponentsInChildren<MeshRenderer>(true).Length;
+                automapColliders = gameobjectGeometry.GetComponentsInChildren<MeshCollider>(true).Length;
+            }
+            Debug.Log("[PRV2 AUTOMAP] dungeon build ms=" +
+                automapBuild.ElapsedMilliseconds.ToString() +
+                " renderers=" + automapRenderers.ToString() +
+                " colliders=" + automapColliders.ToString() +
+                " blocks=" + GameManager.Instance.PlayerEnterExit.Dungeon.Summary.LocationData.Dungeon.Blocks.Length.ToString());
 
             //oldGeometryName = newGeometryName;
         }

@@ -22,6 +22,9 @@ using DaggerfallWorkshop.Game.UserInterfaceWindows;
 using DaggerfallWorkshop.Game.Entity;
 using DaggerfallWorkshop.Game.MagicAndEffects;
 using DaggerfallWorkshop.Utility.AssetInjection;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Game
 {
@@ -324,6 +327,17 @@ namespace DaggerfallWorkshop.Game
 
         void Update()
         {            
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.PlayerPhysics))
+            {
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.PlayerEnterExitUpdate))
+            {
+#endif
             // Track which dungeon block player is inside of
             if (dungeon && isPlayerInsideDungeon)
             {
@@ -420,6 +434,12 @@ namespace DaggerfallWorkshop.Game
                 isPlayerSubmerged = false;
                 levitateMotor.IsSwimming = false;
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         #region Public Methods
@@ -450,6 +470,10 @@ namespace DaggerfallWorkshop.Game
             bool importEnemies = true,
             bool start = true)
         {
+            // A door transition rebuilds the destination world on the main thread;
+            // cover it for the whole respawn so no half-built frame is presented.
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadScreen.Show();
+
             // Mark any existing world data for destruction
             if (dungeon)
             {
@@ -464,13 +488,14 @@ namespace DaggerfallWorkshop.Game
             SaveLoadManager.DeregisterAllSerializableGameObjects();
 
             // Start respawn process
-            isRespawning = true;
-            SetExteriorDoors(exteriorDoors);
+            isRespawning = true;            SetExteriorDoors(exteriorDoors);
             StartCoroutine(Respawner(worldX, worldZ, insideDungeon, insideBuilding, forceReposition, importEnemies, start));
         }
 
         IEnumerator Respawner(int worldX, int worldZ, bool insideDungeon, bool insideBuilding, bool forceReposition, bool importEnemies, bool start = true)
         {
+            try
+            {
             // Wait for end of frame so existing world data can be removed
             yield return new WaitForEndOfFrame();
 
@@ -516,8 +541,10 @@ namespace DaggerfallWorkshop.Game
                     world.TeleportToCoordinates(pos.X, pos.Y, StreamingWorld.RepositionMethods.RandomStartMarker);
                 }
 
-                // Wait until world is ready
-                while (world.IsInit)
+                // Wait until world is ready. Bounded: a streaming
+                // failure must not keep the load cover up forever.
+                float worldDeadline = Time.realtimeSinceStartup + 20f;
+                while (world.IsInit && Time.realtimeSinceStartup < worldDeadline)
                     yield return new WaitForEndOfFrame();
 
                 // Raise transition exterior event if player was inside a dungeon or building
@@ -530,19 +557,25 @@ namespace DaggerfallWorkshop.Game
             else if (hasLocation && insideDungeon)
             {
                 // Start in dungeon
+                long respawnStamp = DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Stamp();
                 DFLocation location;
                 world.TeleportToCoordinates(pos.X, pos.Y, StreamingWorld.RepositionMethods.None);
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("respawn-teleport", ref respawnStamp);
                 dfUnity.ContentReader.GetLocation(summary.RegionIndex, summary.MapIndex, out location);
                 StartDungeonInterior(location, true, importEnemies);
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("respawn-interior", ref respawnStamp);
                 world.suppressWorld = false;
             }
             else if (hasLocation && insideBuilding && exteriorDoors != null)
             {
                 // Start in building
+                long respawnStamp = DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Stamp();
                 DFLocation location;
                 world.TeleportToCoordinates(pos.X, pos.Y, StreamingWorld.RepositionMethods.None);
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("respawn-teleport", ref respawnStamp);
                 dfUnity.ContentReader.GetLocation(summary.RegionIndex, summary.MapIndex, out location);
                 StartBuildingInterior(location, exteriorDoors[0], start);
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("respawn-interior", ref respawnStamp);
                 world.suppressWorld = false;
             }
             else
@@ -553,10 +586,23 @@ namespace DaggerfallWorkshop.Game
                 world.TeleportToCoordinates(pos.X, pos.Y);
             }
 
-            // Lower respawn flag
-            isRespawning = false;
+            // The last blocking tail of a load (automap rebuild, release barrier,
+            // asset unload) lands after the world exists; stay covered until the
+            // frames are smooth again.
+            yield return WaitForSettle(25f);
+
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.LogLoad("respawn", false);
 
             RaiseOnRespawnerCompleteEvent();
+                    }
+            finally
+            {
+                // A throw inside the respawn must still release the
+                // load cover and the respawning flag, otherwise the
+                // save-load tail waits on IsRespawning forever.
+                isRespawning = false;
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadScreen.Hide();
+            }
         }
 
         /// <summary>
@@ -657,7 +703,182 @@ namespace DaggerfallWorkshop.Game
 
         #endregion
 
+        /// <summary>
+        /// Waits until the main thread produces a few smooth frames, or the budget
+        /// runs out.  A load tail is a series of multi-second blocking chunks
+        /// separated by normal frames, so this returns only after the last chunk.
+        /// </summary>
+        private static IEnumerator WaitForSettle(float maxSeconds)
+        {
+            float deadline = Time.realtimeSinceStartup + maxSeconds;
+            float last = Time.realtimeSinceStartup;
+            int calm = 0;
+            while (Time.realtimeSinceStartup < deadline)
+            {
+                yield return null;
+                float now = Time.realtimeSinceStartup;
+                float frame = now - last;
+                last = now;
+                if (frame > 0.25f)
+                    calm = 0;
+                else if (++calm >= 3)
+                    yield break;
+            }
+        }
+
+        // Holds the player for a transition that destroys the ground under them.
+        private static void ArmPlayerHold(PlayerMotor motor, InputManager input)
+        {
+            if (motor != null)
+                motor.FreezeMotor = Mathf.Max(motor.FreezeMotor, 0.5f);
+            if (input != null)
+            {
+                input.ClearAllActions();
+                input.IsPaused = true;
+            }
+        }
+
+        private static void ReleasePlayerHold(PlayerMotor motor, InputManager input, float savedFreeze, bool savedPaused)
+        {
+            if (input != null)
+                input.IsPaused = savedPaused;
+            if (motor != null)
+            {
+                // Run the motor's own cancel handshake (clears moveDirection,
+                // the platform latch and falling damage) instead of waiting for
+                // the freeze timer to expire. The position is final here.
+                motor.CancelMovement = true;
+                motor.FreezeMotor = savedFreeze;
+            }
+        }
+
+        // Drives a routine while re-arming the motor freeze on every frame it
+        // yields. A plain `yield return routine` hands control to the nested
+        // coroutine and would skip the re-arm for the whole drain.
+        private static IEnumerator HoldMotor(PlayerMotor motor, IEnumerator routine)
+        {
+            while (routine.MoveNext())
+            {
+                if (motor != null)
+                    motor.FreezeMotor = Mathf.Max(motor.FreezeMotor, 0.5f);
+                yield return routine.Current;
+            }
+        }
+
+        // Waits until the shed exterior has been rebuilt, the player is standing
+        // on the doorway surface, and the frame time has settled. Re-arms the
+        // motor hold every iteration; the deadline is realtime so a stalled
+        // timeScale cannot hang the load cover.
+        private IEnumerator WaitForExteriorReady(StreamingWorld streaming, PlayerMotor motor, InputManager input, float maxSeconds)
+        {
+            float deadline = Time.realtimeSinceStartup + maxSeconds;
+            bool placed = false;
+            int calm = 0;
+
+            // Let the freshly rebuilt colliders take part in one frame before
+            // probing them.
+            if (motor != null)
+                motor.FreezeMotor = Mathf.Max(motor.FreezeMotor, 0.5f);
+            yield return null;
+
+            while (Time.realtimeSinceStartup < deadline)
+            {
+                if (motor != null)
+                    motor.FreezeMotor = Mathf.Max(motor.FreezeMotor, 0.5f);
+                if (input != null && !input.IsPaused)
+                    input.IsPaused = true;
+
+                if (!placed && streaming != null && streaming.CurrentPlayerLocationObject != null)
+                    placed = streaming.TryPlacePlayerAtDungeonExit();
+
+                if (placed)
+                {
+                    // Match WaitForSettle's calm-frame gate so the un-fade never
+                    // starts on a long rebuild frame.
+                    if (Time.deltaTime > 0.25f)
+                        calm = 0;
+                    else if (++calm >= 3)
+                        yield break;
+                }
+
+                yield return null;
+            }
+
+            // Never release the player above a world that was not proven. The
+            // terrain is the only surface guaranteed to exist here.
+            Debug.LogWarning("[PRV2 EXIT] dungeon exit placement did not prove a standing surface within " + maxSeconds + "s");
+            if (streaming != null && streaming.PlacePlayerOnTerrainFallback())
+                yield return null;
+        }
+
+        // A new game starts inside the dungeon with no exterior world. On the
+        // first exit the fade can begin while the terrain and location stream
+        // is still running, which shows the player outside with no terrain or
+        // nature. Keep the load cover up until that stream has finished and
+        // the player's location object exists. The stock auto-reposition
+        // stays armed.
+        private IEnumerator WaitForExteriorBuild(StreamingWorld streaming, float maxSeconds)
+        {
+            if (streaming == null)
+                yield break;
+
+            float deadline = Time.realtimeSinceStartup + maxSeconds;
+            while (Time.realtimeSinceStartup < deadline)
+            {
+                if (!streaming.IsTerrainUpdateRunning &&
+                    streaming.CurrentPlayerLocationObject != null)
+                    yield break;
+                yield return null;
+            }
+            Debug.LogWarning("[PRV2 EXIT] exterior stream did not finish within " + maxSeconds + "s");
+        }
+
         #region Building Transitions
+
+        private bool deferringInteriorEntry;
+
+        private IEnumerator DeferredInteriorEntry(Transform doorOwner, StaticDoor door, bool doFade, bool start)
+        {
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadScreen.Show();
+            // One full frame passes here, so the black cover is on screen before
+            // the blocking layout below starts.
+            yield return null;
+            deferringInteriorEntry = true;
+            try
+            {
+                TransitionInterior(doorOwner, door, doFade, start);
+                // Hold through whatever the interior build queued for later frames.
+                yield return WaitForSettle(25f);
+            }
+            finally
+            {
+                deferringInteriorEntry = false;
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadScreen.Hide();
+            }
+        }
+
+        // A transition must not inherit a latched run state from the world the
+        // player is leaving. ToggleAutorun (L1) re-applies full forward force on
+        // its own, so the restored interior starts with the character running
+        // until the latch is cleared. This mirrors the save-load reset.
+        private static void ResetInputSpeedState()
+        {
+            InputManager input = InputManager.Instance;
+            if (input != null)
+            {
+                input.ClearAllActions();
+                input.ToggleAutorun = false;
+                input.ToggleRun = false;
+            }
+
+            PlayerSpeedChanger speedChanger = GameManager.Instance.SpeedChanger;
+            if (speedChanger != null)
+            {
+                speedChanger.runningMode = false;
+                speedChanger.sneakingMode = false;
+                speedChanger.isRunning = false;
+            }
+        }
 
         /// <summary>
         /// Transition player through an exterior door into building interior.
@@ -666,6 +887,21 @@ namespace DaggerfallWorkshop.Game
         /// <param name="door">Exterior door player clicked on.</param>
         public void TransitionInterior(Transform doorOwner, StaticDoor door, bool doFade = false, bool start = true)
         {
+            ResetInputSpeedState();
+
+            // DoLayout blocks the main thread for seconds.  A cover can only be
+            // presented on a frame boundary, so the work is deferred by exactly
+            // one frame; a synchronous call draws nothing during the freeze.
+            if (!deferringInteriorEntry)
+            {
+                // Latch immediately: the coroutine only sets this after its first
+                // frame, so a second activation in the same frame used to queue a
+                // second interior build.
+                deferringInteriorEntry = true;
+                StartCoroutine(DeferredInteriorEntry(doorOwner, door, doFade, start));
+                return;
+            }
+
             // Store start flag
             lastInteriorStartFlag = start;
 
@@ -821,34 +1057,43 @@ namespace DaggerfallWorkshop.Game
             if (!ReferenceComponents() || !interior || !isPlayerInside)
                 return;
 
-            // Redirect to coroutine verion for fade support
-            if (doFade)
-            {
-                StartCoroutine(FadedTransitionExterior());
-                return;
-            }
-
-            // Perform transition
-            BuildingTransitionExteriorLogic();
+            ResetInputSpeedState();
+            StartCoroutine(FadedTransitionExterior(doFade));
         }
 
-        private IEnumerator FadedTransitionExterior()
+        private IEnumerator FadedTransitionExterior(bool doFade)
         {
-            // Smash to black
-            DaggerfallUI.Instance.FadeBehaviour.SmashHUDToBlack();
-            yield return new WaitForEndOfFrame();
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadScreen.Show();
+            yield return null;
+            try
+            {
+                if (doFade)
+                {
+                    // Smash to black
+                    DaggerfallUI.Instance.FadeBehaviour.SmashHUDToBlack();
+                    yield return new WaitForEndOfFrame();
+                }
 
-            // Perform transition
-            BuildingTransitionExteriorLogic();
+                // Perform transition
+                BuildingTransitionExteriorLogic();
 
-            // Increase fade time if outside world not ready
-            // This indicates a first-time transition on fresh load
-            float fadeTime = 0.7f;
-            if (!GameManager.Instance.StreamingWorld.IsInit)
-                fadeTime = 1.5f;
+                // The street behind the door is rebuilt by StreamingWorld over the
+                // following frames; hold the cover until those frames are smooth.
+                yield return WaitForSettle(25f);
 
-            // Fade in from black
-            DaggerfallUI.Instance.FadeBehaviour.FadeHUDFromBlack(fadeTime);
+                // Increase fade time if outside world not ready
+                // This indicates a first-time transition on fresh load
+                float fadeTime = 0.7f;
+                if (!GameManager.Instance.StreamingWorld.IsInit)
+                    fadeTime = 1.5f;
+
+                // Fade in from black
+                DaggerfallUI.Instance.FadeBehaviour.FadeHUDFromBlack(fadeTime);
+            }
+            finally
+            {
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadScreen.Hide();
+            }
         }
 
         private void BuildingTransitionExteriorLogic()
@@ -894,6 +1139,14 @@ namespace DaggerfallWorkshop.Game
         /// <param name="door">Exterior door player clicked on.</param>
         public void TransitionDungeonInterior(Transform doorOwner, StaticDoor door, DFLocation location, bool doFade = false)
         {
+            ResetInputSpeedState();
+
+            if (!deferringDungeonEntry)
+            {
+                StartCoroutine(DeferredDungeonInterior(doorOwner, door, location, doFade));
+                return;
+            }
+
             // Ensure we have component references
             if (!ReferenceComponents())
                 return;
@@ -962,11 +1215,139 @@ namespace DaggerfallWorkshop.Game
                 DaggerfallUI.Instance.FadeBehaviour.FadeHUDFromBlack();
         }
 
+        private bool deferringDungeonEntry;
+        private bool transitioningDungeonExterior;
+        private float transitioningDungeonExteriorUntil;
+        private static int shedExteriorState = -1;
+
+        /// <summary>
+        /// Lab switch: drop the exterior city before the dungeon is built, so the
+        /// dungeon peak - and therefore the allocator reservation that survives
+        /// it - never includes both worlds at once. Off by default because the
+        /// city is rebuilt from scratch on exit and loses transient state
+        /// (dropped loot, corpses, open doors).
+        /// </summary>
+        private static bool ShedExteriorEnabled
+        {
+            get
+            {
+                if (shedExteriorState < 0)
+                {
+                    string value = null;
+                    try
+                    {
+                        value = System.Environment.GetEnvironmentVariable("DFU_DUNGEON_SHED_EXTERIOR");
+                    }
+                    catch (System.Exception)
+                    {
+                    }
+                    shedExteriorState = value == "1" ? 1 : 0;
+                }
+                return shedExteriorState == 1;
+            }
+        }
+
+        private IEnumerator DeferredDungeonInterior(
+            Transform doorOwner, StaticDoor door, DFLocation location, bool doFade)
+        {
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadScreen.Show();
+            // Present the black cover before the dungeon build blocks the thread.
+            yield return null;
+            try
+            {
+                yield return DeferredDungeonInteriorBody(doorOwner, door, location, doFade);
+                // The entry release barrier runs after the build; stay covered
+                // until the frames are smooth again.
+                yield return WaitForSettle(25f);
+            }
+            finally
+            {
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadScreen.Hide();
+            }
+        }
+
+        private IEnumerator DeferredDungeonInteriorBody(
+            Transform doorOwner, StaticDoor door, DFLocation location, bool doFade)
+        {
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadingOverlay.ShowDungeon();
+            deferringDungeonEntry = true;
+
+            PlayerMotor motor = GameManager.Instance.PlayerMotor;
+            float savedFreeze = motor != null ? motor.FreezeMotor : 0f;
+            bool holdArmed = false;
+            try
+            {
+                if (ShedExteriorEnabled)
+                {
+                    StreamingWorld streaming = GameManager.Instance.StreamingWorld;
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2MemoryGovernor governor =
+                        DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2MemoryGovernor.Instance;
+                    if (streaming != null && governor != null && streaming.ShedPlayerLocation())
+                    {
+                        // The street is gone for the length of the drain. Hold
+                        // the player so gravity cannot drop them through the
+                        // missing exterior before the dungeon places them.
+                        holdArmed = true;
+                        if (motor != null)
+                            motor.FreezeMotor = Mathf.Max(motor.FreezeMotor, 0.5f);
+
+                        // Drain before the dungeon exists: this is the point of
+                        // shedding first, the peak must never see both worlds.
+                        DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadingOverlay.Hold();
+                        try
+                        {
+                            yield return HoldMotor(motor, governor.DrainBarrier("dungeon-entry-shed"));
+                        }
+                        finally
+                        {
+                            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadingOverlay.Release();
+                        }
+                    }
+                }
+
+                TransitionDungeonInterior(doorOwner, door, location, doFade);
+            }
+            finally
+            {
+                if (holdArmed && motor != null)
+                {
+                    motor.CancelMovement = true;
+                    motor.FreezeMotor = savedFreeze;
+                }
+                deferringDungeonEntry = false;
+            }
+
+            // The card is still up. This is the only covered window that can
+            // absorb a pressure drain on a 1 GiB device; the governor's old
+            // settle path ran four seconds later, freezing a frame the player
+            // could see.
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2MemoryGovernor.ExitDrainEnabled)
+            {
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2MemoryGovernor governor =
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2MemoryGovernor.Instance;
+                if (governor != null)
+                {
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadingOverlay.Hold();
+                    try
+                    {
+                        yield return governor.DrainBarrier("dungeon-entry");
+                    }
+                    finally
+                    {
+                        DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadingOverlay.Release();
+                    }
+                }
+            }
+        }
+
         /// <summary>
         /// Starts player inside dungeon with no exterior world.
         /// </summary>
         public void StartDungeonInterior(DFLocation location, bool preferEnterMarker = true, bool importEnemies = true)
         {
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadScreen.Show();
+            try
+            {
             // Ensure we have component references
             if (!ReferenceComponents())
                 return;
@@ -975,9 +1356,12 @@ namespace DaggerfallWorkshop.Game
             RaiseOnPreTransitionEvent(TransitionType.ToDungeonInterior);
 
             // Layout dungeon
+            long dungeonStamp = DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Stamp();
             GameObject newDungeon;
             dungeon = GameObjectHelper.CreateDaggerfallDungeonGameObject(location, DungeonParent.transform, out newDungeon);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("dungeon-create", ref dungeonStamp);
             dungeon.SetDungeon(location, importEnemies);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("dungeon-set", ref dungeonStamp);
             newDungeon.hideFlags = defaultHideFlags;
 
             GameObject marker = null;
@@ -1003,9 +1387,12 @@ namespace DaggerfallWorkshop.Game
             //  -Loading a game will not add quest foes as these are restored by save state
             //  -Teleporting into a dungeon will add quest foes like going through entrance normally
             GameObjectHelper.AddQuestResourceObjects(SiteTypes.Dungeon, dungeon.transform, 0, true, importEnemies, true);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("dungeon-quest", ref dungeonStamp);
 
             // Set to start position
             MovePlayerToMarker(marker);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("dungeon-position", ref dungeonStamp);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.LogLoad("dungeon", false);
 
             // Set player facing north
             PlayerMouseLook playerMouseLook = GameManager.Instance.PlayerMouseLook;
@@ -1014,7 +1401,12 @@ namespace DaggerfallWorkshop.Game
 
             // Raise event
             RaiseOnTransitionDungeonInteriorEvent(new StaticDoor(), dungeon);
-        }
+                    }
+            finally
+            {
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadScreen.Hide();
+            }
+}
 
         /// <summary>
         /// Starts player inside building with no exterior world.
@@ -1154,9 +1546,23 @@ namespace DaggerfallWorkshop.Game
             if (!ReferenceComponents() || !dungeon || !isPlayerInsideDungeon)
                 return;
 
+            ResetInputSpeedState();
+
             // Redirect to coroutine verion for fade support
             if (doFade)
             {
+                // A held Activate can reach the exit door again while the
+                // transition is still running: PlayerActivate does not honour
+                // InputManager.IsPaused. Guard the transition itself. The
+                // coroutine sets the latch on its first synchronous segment;
+                // a latch left by a stopped coroutine self-heals here.
+                if (transitioningDungeonExterior)
+                {
+                    if (Time.realtimeSinceStartup < transitioningDungeonExteriorUntil)
+                        return;
+                    transitioningDungeonExterior = false;
+                }
+
                 StartCoroutine(FadedTransitionDungeonExterior());
                 return;
             }
@@ -1167,21 +1573,160 @@ namespace DaggerfallWorkshop.Game
 
         private IEnumerator FadedTransitionDungeonExterior()
         {
-            // Smash to black
-            DaggerfallUI.Instance.FadeBehaviour.SmashHUDToBlack();
-            yield return new WaitForEndOfFrame();
+            // StartCoroutine runs this body synchronously up to the first
+            // yield, so the latch is set before the caller returns and a
+            // coroutine that never runs cannot leave it set.
+            transitioningDungeonExterior = true;
+            transitioningDungeonExteriorUntil = Time.realtimeSinceStartup + 90f;
 
-            // Perform transition
-            DungeonTransitionExteriorLogic();
+            PlayerMotor motor = null;
+            InputManager input = null;
+            float savedFreeze = 0f;
+            bool savedPaused = false;
+            bool holdArmed = false;
+            bool fadeStarted = false;
 
-            // Increase fade time if outside world not ready
-            // This indicates a first-time transition on fresh load
-            float fadeTime = 0.7f;
-            if (!GameManager.Instance.StreamingWorld.IsInit)
-                fadeTime = 1.5f;
+            try
+            {
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadScreen.Show();
+                yield return null;
 
-            // Fade in from black
-            DaggerfallUI.Instance.FadeBehaviour.FadeHUDFromBlack(fadeTime);
+                // Resolve and capture before the transition: the finally must
+                // not recreate the InputManager singleton or touch a torn-down
+                // player.
+                motor = GameManager.Instance.PlayerMotor;
+                input = InputManager.Instance;
+                StreamingWorld streaming = GameManager.Instance.StreamingWorld;
+                bool shedPath = ShedExteriorEnabled && streaming != null && streaming.ExteriorShed;
+                savedPaused = input != null && input.IsPaused;
+                savedFreeze = motor != null ? motor.FreezeMotor : 0f;
+
+                // Smash to black
+                DaggerfallUI.Instance.FadeBehaviour.SmashHUDToBlack();
+                yield return new WaitForEndOfFrame();
+
+                if (shedPath)
+                {
+                    // The exterior is still shed and is about to be the only
+                    // world left. Hold the player before the dungeon floor is
+                    // destroyed: FreezeMotor is consumed only inside
+                    // FixedUpdate, so the blocking rebuild cannot exhaust it.
+                    ArmPlayerHold(motor, input);
+                    holdArmed = true;
+                }
+
+                // Perform transition
+                DungeonTransitionExteriorLogic();
+
+                if (shedPath)
+                {
+                    // Take ownership of the placement. Keep StreamingWorld inert:
+                    // its pending DungeonEntrance request would otherwise fire
+                    // against a city that does not exist and feed dungeon-space
+                    // coordinates into the GPS integrator.
+                    bool previousSuppress = streaming.suppressWorld;
+                    streaming.suppressWorld = true;
+                    try
+                    {
+                        streaming.ClearAutoReposition();
+
+                        // Drain the retired dungeon before reallocating the
+                        // city, so the city does not inherit the dungeon peak.
+                        if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2MemoryGovernor.ExitDrainEnabled)
+                        {
+                            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2MemoryGovernor governor =
+                                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2MemoryGovernor.Instance;
+                            if (governor != null)
+                                yield return HoldMotor(motor, governor.DrainBarrier("dungeon-exit"));
+                        }
+
+                        // Build the whole city in one covered frame so the
+                        // DungeonEntrance doors exist before the placement runs.
+                        if (streaming.RebuildPlayerLocation())
+                        {
+                            yield return WaitForExteriorReady(streaming, motor, input, 25f);
+                        }
+                        else
+                        {
+                            Debug.LogWarning("[PRV2 EXIT] shed exterior could not be rebuilt; using terrain fallback");
+                            if (streaming.PlacePlayerOnTerrainFallback())
+                                yield return null;
+                        }
+                    }
+                    finally
+                    {
+                        streaming.suppressWorld = previousSuppress;
+                    }
+                }
+                else if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2MemoryGovernor.ExitDrainEnabled)
+                {
+                    // Retired dungeon assets are unreferenced by now, but Unity
+                    // only returns the reservation on an explicit unload. The
+                    // screen is already black, so the drain is invisible here.
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2MemoryGovernor governor =
+                        DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2MemoryGovernor.Instance;
+                    if (governor != null)
+                    {
+                        // Hold the outside world still while the retired dungeon
+                        // is drained: if StreamingWorld rebuilds the city in the
+                        // same frames, it immediately reuses the freed arenas and
+                        // the allocator never shrinks.
+                        bool previousSuppress = streaming != null && streaming.suppressWorld;
+                        if (streaming != null)
+                            streaming.suppressWorld = true;
+
+                        yield return governor.DrainBarrier("dungeon-exit");
+
+                        if (streaming != null)
+                            streaming.suppressWorld = previousSuppress;
+                    }
+                }
+
+                // Increase fade time if outside world not ready
+                // This indicates a first-time transition on fresh load
+                float fadeTime = 0.7f;
+                if (!GameManager.Instance.StreamingWorld.IsInit)
+                    fadeTime = 1.5f;
+
+                // The stock path holds the cover until the new frames are
+                // smooth. The shed path already did that while proving the
+                // placement, so it must not re-enter WaitForSettle.
+                if (!shedPath)
+                {
+                    // A new game starts inside the dungeon with no exterior
+                    // world. Keep the load cover up until the first city has
+                    // finished streaming; otherwise the fade reveals the
+                    // player standing on an empty map for several seconds.
+                    yield return WaitForExteriorBuild(streaming, 30f);
+                    yield return WaitForSettle(25f);
+                }
+
+                // Fade in from black
+                DaggerfallUI.Instance.FadeBehaviour.FadeHUDFromBlack(fadeTime);
+                fadeStarted = true;
+            }
+            finally
+            {
+                if (holdArmed)
+                    ReleasePlayerHold(motor, input, savedFreeze, savedPaused);
+
+                if (!fadeStarted)
+                {
+                    // A throw after the smash must not leave the session black.
+                    try
+                    {
+                        if (DaggerfallUI.Instance != null)
+                            DaggerfallUI.Instance.FadeBehaviour.FadeHUDFromBlack(0.7f);
+                    }
+                    catch (System.Exception)
+                    {
+                    }
+                }
+
+                transitioningDungeonExterior = false;
+                transitioningDungeonExteriorUntil = 0f;
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadScreen.Hide();
+            }
         }
 
         private void DungeonTransitionExteriorLogic()
@@ -1214,6 +1759,7 @@ namespace DaggerfallWorkshop.Game
             if (!ReferenceComponents() || !dungeon || !isPlayerInsideDungeon)
                 return;
 
+            ResetInputSpeedState();
             RaiseOnPreTransitionEvent(PlayerEnterExit.TransitionType.ToDungeonExterior);
         }
 
@@ -1530,3 +2076,4 @@ namespace DaggerfallWorkshop.Game
         #endregion
     }
 }
+

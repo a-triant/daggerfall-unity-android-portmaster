@@ -21,6 +21,10 @@ namespace DaggerfallWorkshop.Game
     /// </summary>
     public class EnablePlayerTorch : MonoBehaviour
     {
+        static readonly int playerTorchShaderCountId = Shader.PropertyToID("_PortableRuntimeV2PlayerTorchCount");
+        static readonly int playerTorchShaderPositionRangeId = Shader.PropertyToID("_PortableRuntimeV2PlayerTorchPositionRange");
+        static readonly int playerTorchShaderColorId = Shader.PropertyToID("_PortableRuntimeV2PlayerTorchColor");
+
         public GameObject PlayerTorch;
 
         DaggerfallUnity dfUnity;
@@ -36,6 +40,8 @@ namespace DaggerfallWorkshop.Game
 
         void Start()
         {
+            ClearPlayerTorchShaderPayload();
+
             dfUnity = DaggerfallUnity.Instance;
             playerEnterExit = GetComponent<PlayerEnterExit>();
             playerEntity = GameManager.Instance.PlayerEntity;
@@ -108,6 +114,61 @@ namespace DaggerfallWorkshop.Game
                 torchLight.intensity = torchIntensity * DaggerfallUnity.Settings.PlayerTorchLightScale * intensityMod;
 
             PlayerTorch.SetActive(enableTorch);
+        }
+
+        void LateUpdate()
+        {
+            // PlayerMotor updates the SmoothFollower during Update. Publishing
+            // here makes the custom Torch payload use the same settled child
+            // Light transform that Unity reads for per-renderer vertex lights.
+            if (!dfUnity || !dfUnity.IsReady || !PlayerTorch)
+            {
+                ClearPlayerTorchShaderPayload();
+                return;
+            }
+
+            UpdatePlayerTorchShaderPayload(PlayerTorch.activeInHierarchy);
+        }
+
+        void OnDisable()
+        {
+            ClearPlayerTorchShaderPayload();
+        }
+
+        void UpdatePlayerTorchShaderPayload(bool enableTorch)
+        {
+            if (!enableTorch || !torchLight || !torchLight.enabled || !torchLight.gameObject.activeInHierarchy ||
+                torchLight.type != LightType.Point || torchLight.range <= 0f ||
+                float.IsNaN(torchLight.range) || float.IsInfinity(torchLight.range))
+            {
+                ClearPlayerTorchShaderPayload();
+                return;
+            }
+
+            Vector3 position = torchLight.transform.position;
+            if (float.IsNaN(position.x) || float.IsInfinity(position.x) ||
+                float.IsNaN(position.y) || float.IsInfinity(position.y) ||
+                float.IsNaN(position.z) || float.IsInfinity(position.z))
+            {
+                ClearPlayerTorchShaderPayload();
+                return;
+            }
+
+            float range = torchLight.range;
+            Color color = torchLight.color * torchLight.intensity;
+            Shader.SetGlobalVector(playerTorchShaderPositionRangeId,
+                new Vector4(position.x, position.y, position.z, range));
+            // Alpha carries the same live range used by Unity's quadratic vertex attenuation.
+            Shader.SetGlobalVector(playerTorchShaderColorId,
+                new Vector4(color.r, color.g, color.b, range));
+            Shader.SetGlobalInt(playerTorchShaderCountId, 1);
+        }
+
+        static void ClearPlayerTorchShaderPayload()
+        {
+            Shader.SetGlobalVector(playerTorchShaderPositionRangeId, Vector4.zero);
+            Shader.SetGlobalVector(playerTorchShaderColorId, Vector4.zero);
+            Shader.SetGlobalInt(playerTorchShaderCountId, 0);
         }
     }
 }

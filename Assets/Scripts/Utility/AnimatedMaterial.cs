@@ -51,6 +51,16 @@ namespace DaggerfallWorkshop.Utility
             int currentTexture = 0;
             while (true)
             {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.AnimatedMaterial,
+                    this,
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Billboards))
+                {
+                    yield return new WaitForSeconds(1f / FramesPerSecond);
+                    continue;
+                }
+#endif
                 if (AnimationFrames != null && TargetMaterial != null)
                 {
                     TargetMaterial.mainTexture = AnimationFrames[currentTexture].albedoMap;

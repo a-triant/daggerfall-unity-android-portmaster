@@ -607,19 +607,27 @@ namespace DaggerfallWorkshop.Utility
             // Create base object
             DFBlock blockData;
             GameManager.Instance.PlayerEnterExit.IsCreatingDungeonObjects = true;
+            long phaseStamp = DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Stamp();
             GameObject go = RDBLayout.CreateBaseGameObject(blockName, actionLinkDict, out blockData, textureTable, allowExitDoors, cloneFrom);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Add("base", phaseStamp);
 
             // Add action doors
+            phaseStamp = DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Stamp();
             RDBLayout.AddActionDoors(go, actionLinkDict, ref blockData, textureTable);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Add("doors", phaseStamp);
 
             // Add lights
+            phaseStamp = DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Stamp();
             RDBLayout.AddLights(go, ref blockData);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Add("lights", phaseStamp);
 
             // Add flats
             DFBlock.RdbObject[] editorObjects;
             GameObject[] startMarkers;
             GameObject[] enterMarkers;
+            phaseStamp = DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Stamp();
             RDBLayout.AddFlats(go, actionLinkDict, ref blockData, out editorObjects, out startMarkers, out enterMarkers, dungeonType);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Add("flats", phaseStamp);
 
             // Set start and enter markers
             DaggerfallRDBBlock dfBlock = go.GetComponent<DaggerfallRDBBlock>();
@@ -629,12 +637,16 @@ namespace DaggerfallWorkshop.Utility
             // Add enemies
             if (importEnemies)
             {
+                phaseStamp = DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Stamp();
                 RDBLayout.AddFixedEnemies(go, editorObjects, ref blockData, startMarkers);
                 RDBLayout.AddRandomEnemies(go, editorObjects, dungeonType, monsterPower, ref blockData, startMarkers, monsterVariance, seed);
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Add("enemies", phaseStamp);
             }
 
             // Link action nodes
+            phaseStamp = DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Stamp();
             RDBLayout.LinkActionNodes(actionLinkDict);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Add("actions", phaseStamp);
             GameManager.Instance.PlayerEnterExit.IsCreatingDungeonObjects = false;
 
             return go;

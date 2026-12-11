@@ -464,6 +464,34 @@ namespace DaggerfallWorkshop.Game.UserInterface
                 itemButtons[i].ToolTipText =
                     (item.ItemGroup == ItemGroups.Books && !item.IsArtifact) ? DaggerfallUnity.Instance.ItemHelper.GetBookTitle(item.message, item.LongName) : item.LongName;
             }
+
+            // A list can change while the pointer already rests on a slot (tab
+            // switch, filter, page scroll). No OnMouseEnter fires in that case,
+            // so the hovered item has to be announced again or the info panel
+            // stays empty until the pointer is moved off the slot and back.
+            RaiseHoverForItemUnderMouse();
+        }
+
+        /// <summary>
+        /// Announces the item under the pointer, if any. Call after the info
+        /// panel is cleared so it does not stay empty while the pointer rests
+        /// on a slot.
+        /// </summary>
+        public void RaiseHoverForItemUnderMouse()
+        {
+            if (OnItemHover == null || items == null || itemButtons == null)
+                return;
+
+            int scrollIndex = GetScrollIndex() * listWidth;
+            for (int i = 0; i < itemButtons.Length; i++)
+            {
+                if (itemButtons[i] == null || !itemButtons[i].MouseOverComponent)
+                    continue;
+                int index = scrollIndex + (int)itemButtons[i].Tag;
+                if (index >= 0 && index < items.Count && items[index] != null)
+                    OnItemHover(items[index]);
+                break;
+            }
         }
 
         int GetSafeScrollIndex(VerticalScrollBar scroller, bool delayScrollUp)

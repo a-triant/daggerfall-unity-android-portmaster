@@ -99,7 +99,13 @@ namespace Wenzil.Console
             Show(open);
 
             if (open)
+            {
+                // Keep the caret blinking: a zero rate or a lost focus leaves a
+                // static caret that the player cannot find in a long command.
+                if (inputField.caretBlinkRate <= 0f)
+                    inputField.caretBlinkRate = 1.7f;
                 inputField.ActivateInputField();
+            }
             else
                 ClearInput();
 
@@ -184,9 +190,15 @@ namespace Wenzil.Console
         /// </summary>
         public void SetInputText(string input) 
         {
-            inputField.MoveTextStart(false);
-            inputField.text = input;
-            inputField.MoveTextEnd(false);
+            inputField.text = input ?? string.Empty;
+            // History recall must leave the caret after the last character, not
+            // at the start: Unity keeps the old position when text is assigned
+            // programmatically, so set the whole selection explicitly.
+            int end = inputField.text.Length;
+            inputField.caretPosition = end;
+            inputField.selectionAnchorPosition = end;
+            inputField.selectionFocusPosition = end;
+            inputField.ForceLabelUpdate();
         }
     }
 }

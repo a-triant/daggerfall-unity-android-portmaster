@@ -110,12 +110,9 @@ namespace DaggerfallWorkshop.Game.UserInterface
 
         void CreateTexture()
         {
-            Color32[] colors = new Color32[1];
-            colors[0] = Color.white;
-
-            cursorTexture = new Texture2D(1, 1);
-            cursorTexture.SetPixels32(colors);
-            cursorTexture.Apply(false, true);
+            // Same white 1x1 fill as an outline: the cursor only tints it.
+            // Sharing it removes one texture leak per discarded text box.
+            cursorTexture = DaggerfallUI.CreateSolidTexture(Color.white, 1);
         }
 
         #endregion

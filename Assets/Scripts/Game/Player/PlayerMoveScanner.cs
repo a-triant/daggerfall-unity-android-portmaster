@@ -16,6 +16,9 @@ using UnityEngine;
 using DaggerfallWorkshop.Game.Serialization;
 using DaggerfallWorkshop.Game.UserInterfaceWindows;
 using DaggerfallWorkshop.Game.Entity;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Game
 {
@@ -161,6 +164,10 @@ namespace DaggerfallWorkshop.Game
 
             RaycastHit hit;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsSphereCasts);
+#endif
             if (!acrobatMotor.Jumping && Physics.SphereCast(checkStepRay, 0.1f, out hit, maxRange, DFULayerMasks.CorporealMask))
                 StepHitDistance = hit.distance;
             else
@@ -171,6 +178,10 @@ namespace DaggerfallWorkshop.Game
         {
             //Ray ray = new Ray(controller.transform.position, Vector3.up);
             RaycastHit hit = new RaycastHit();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsSphereCasts);
+#endif
             if (Physics.SphereCast(ray, HeadHitRadius, out hit, 2f, DFULayerMasks.CorporealMask))
             {
                 if (hit.collider.GetComponent<MeshCollider>())
@@ -223,6 +234,10 @@ namespace DaggerfallWorkshop.Game
 
             // use recursion to raycast vectors to find the adjacent wall
             Debug.DrawRay(origin, direction, Color.green, Time.deltaTime);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsRaycasts);
+#endif
             if (Physics.Raycast(origin, direction, out hit, distance, DFULayerMasks.CorporealMask)
                 && (hit.collider.gameObject.GetComponent<MeshCollider>() != null))
             {
@@ -314,6 +329,10 @@ namespace DaggerfallWorkshop.Game
             else
                 inFrontDirection = controller.transform.forward;
                
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsRaycasts);
+#endif
             HitSomethingInFront = (Physics.Raycast(controller.transform.position, inFrontDirection, out hit, controller.radius + 0.1f, DFULayerMasks.CorporealMask));
         }
 

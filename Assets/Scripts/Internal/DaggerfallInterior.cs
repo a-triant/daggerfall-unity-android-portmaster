@@ -22,6 +22,7 @@ using DaggerfallWorkshop.Game.Items;
 using DaggerfallWorkshop.Game.Banking;
 using DaggerfallWorkshop.Game.Guilds;
 using DaggerfallWorkshop.Game.Questing;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop
 {
@@ -502,6 +503,17 @@ namespace DaggerfallWorkshop
                     // Update climate
                     DaggerfallMesh dfMesh = modelGO.GetComponent<DaggerfallMesh>();
                     dfMesh.SetClimate(climateBase, climateSeason, WindowStyle.Disabled);
+
+                    // Keep the stock CombinedModels renderer boundary and its
+                    // collider. Array presentation is attached only to normal
+                    // interiors after stock climate materials are established;
+                    // automap geometry remains on the stock path.
+                    if (!isAutomapRun && PortableRuntimeV2RK3326Profile.IsActive)
+                    {
+                        PortableRuntimeV2CombinedModelsAtlasTarget atlasTarget =
+                            modelGO.AddComponent<PortableRuntimeV2CombinedModelsAtlasTarget>();
+                        atlasTarget.ConfigureAsInterior();
+                    }
                 }
             }
 
@@ -688,6 +700,18 @@ namespace DaggerfallWorkshop
 
             // Create gameobject
             GameObject go = GameObjectHelper.InstantiatePrefab(DaggerfallUnity.Instance.Option_InteriorLightPrefab.gameObject, string.Empty, parent, Vector3.zero);
+
+            // Lab isolation switch for the dungeon FPS work. The interior rig is
+            // a set of directional lights and carries no DaggerfallLight, so the
+            // switch has to act here: with the rig dark the dungeon keeps its
+            // geometry and textures but contributes no lights at all.
+            if (PortableRuntimeV2LabFlags.InteriorLightsOff)
+            {
+                Light[] rigLights = go.GetComponentsInChildren<Light>(true);
+                for (int i = 0; i < rigLights.Length; i++)
+                    if (rigLights[i] != null)
+                        rigLights[i].enabled = false;
+            }
 
             // Set local position to billboard origin, otherwise light transform is at base of billboard
             go.transform.localPosition = Vector3.zero;

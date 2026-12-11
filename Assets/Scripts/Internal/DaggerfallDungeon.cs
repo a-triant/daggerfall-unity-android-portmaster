@@ -290,6 +290,7 @@ namespace DaggerfallWorkshop
             System.Diagnostics.Stopwatch stopwatch = System.Diagnostics.Stopwatch.StartNew();
             long startTime = stopwatch.ElapsedMilliseconds;
 #endif
+            long loadTimingStart = DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Stamp();
             using (s_LayoutDungeonMarker.Auto())
             {
 
@@ -332,6 +333,16 @@ namespace DaggerfallWorkshop
                 }
 
                 RemoveOverlappingDoors();
+            }
+
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Add("layout-total", loadTimingStart);
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Enabled)
+            {
+                double totalMilliseconds =
+                    (System.Diagnostics.Stopwatch.GetTimestamp() - loadTimingStart) * 1000.0 /
+                    System.Diagnostics.Stopwatch.Frequency;
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.LogSummary(totalMilliseconds,
+                    summary.LocationData.Dungeon.Blocks.Length);
             }
 
 #if SHOW_LAYOUT_TIMES

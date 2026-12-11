@@ -24,6 +24,8 @@ public class TouchscreenCanvasUXController : MonoBehaviour
     [SerializeField] private float selectedButtonAdvancedExpanded1Height = 393f;
     [SerializeField] private float selectedButtonAdvancedExpanded2Height = 490f;
     [SerializeField] private CanvasGroup selectedButtonJoystickHorizontalSliderCG;
+    
+    private TouchscreenInputManager touchscreenInputManager;
     [SerializeField] private CanvasGroup selectedButtonJoystickVerticalSliderCG;
     
     private void Start()
@@ -31,12 +33,15 @@ public class TouchscreenCanvasUXController : MonoBehaviour
         leftJoystickToggle.onValueChanged.AddListener(delegate(bool b) { UpdateUIUX(); });
         rightJoystickToggle.onValueChanged.AddListener(delegate(bool b) { UpdateUIUX(); });
         selectedButtonTypeDropdown.onValueChanged.AddListener(delegate(int i) {UpdateUIUX();});
-        TouchscreenInputManager.Instance.onCurrentlyEditingButtonChanged += TouchscreenInputManager_onCurrentlyEditingButtonChanged;
+        touchscreenInputManager = TouchscreenInputManager.Instance;
+        if (touchscreenInputManager != null)
+            touchscreenInputManager.onCurrentlyEditingButtonChanged += TouchscreenInputManager_onCurrentlyEditingButtonChanged;
         UpdateUIUX();
     }
     private void OnDestroy()
     {
-        TouchscreenInputManager.Instance.onCurrentlyEditingButtonChanged -= TouchscreenInputManager_onCurrentlyEditingButtonChanged;
+        if (touchscreenInputManager != null)
+            touchscreenInputManager.onCurrentlyEditingButtonChanged -= TouchscreenInputManager_onCurrentlyEditingButtonChanged;
     }
     private void UpdateUIUX()
     {

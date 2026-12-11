@@ -18,6 +18,9 @@ using Unity.Collections;
 using Unity.Jobs;
 using Unity.Mathematics;
 using DaggerfallConnect.Arena2;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop
 {
@@ -36,6 +39,11 @@ namespace DaggerfallWorkshop
         // Maximum allowable billboards before mesh buffer overrun
         const int maxBillboardCount = 16250;
 
+        // Starting capacity only. The list grows on demand up to maxBillboardCount;
+        // most batches (empty animals, small lights, sparse nature tiles) never
+        // need the full 16250-slot reservation.
+        const int initialBillboardCapacity = 1024;
+
         [SerializeField, HideInInspector]
         Material customMaterial = null;
         [SerializeField, HideInInspector]
@@ -53,6 +61,11 @@ namespace DaggerfallWorkshop
         NativeArray<Bounds> meshAABB;
         JobHandle Dependency;
         JobHandle UvAnimationDependency;
+        int meshDataVersion;
+        System.Func<bool> pendingMeshPublicationGuard;
+        bool usesLeanRK3326VertexLayout;
+        bool bulkBasicItemSubmissionActive;
+        bool bulkBasicItemSubmissionSynchronized;
 
         [System.NonSerialized, HideInInspector]
         public Vector3 BlockOrigin = Vector3.zero;
@@ -98,6 +111,64 @@ namespace DaggerfallWorkshop
         public bool IsCustom
         {
             get { return (customMaterial == null) ? false : true; }
+        }
+
+        /// <summary>
+        /// Increments after a scheduled mesh upload has completed successfully.
+        /// Terrain streaming uses this to keep a pending visual hidden until
+        /// the new mesh data is valid.
+        /// </summary>
+        public int MeshDataVersion
+        {
+            get { return meshDataVersion; }
+        }
+
+#if UNITY_EDITOR
+        /// <summary>
+        /// Enables the RK lean vertex layout for a disposable stopped-Editor
+        /// qualification batch without changing the active runtime profile.
+        /// </summary>
+        public void PrepareLeanLayoutForEditorQualification()
+        {
+            if (Application.isPlaying)
+                throw new System.InvalidOperationException("Editor qualification layout can only be selected outside Play Mode.");
+
+            usesLeanRK3326VertexLayout = true;
+        }
+
+        /// <summary>Reads the exact basic billboard item tuple for Editor qualification.</summary>
+        public void ReadEditorQualificationItem(
+            int index,
+            out int record,
+            out Vector3 position,
+            out int totalFrames,
+            out int currentFrame,
+            out Rect customRect,
+            out Vector2 customSize,
+            out Vector2 customScale)
+        {
+            if (index < 0 || index >= billboardData.Length)
+                throw new System.ArgumentOutOfRangeException(nameof(index));
+
+            BillboardItem item = billboardData[index];
+            record = item.record;
+            position = new Vector3(item.position.x, item.position.y, item.position.z);
+            totalFrames = item.totalFrames;
+            currentFrame = item.currentFrame;
+            customRect = item.customRect;
+            customSize = new Vector2(item.customSize.x, item.customSize.y);
+            customScale = new Vector2(item.customScale.x, item.customScale.y);
+        }
+#endif
+
+        /// <summary>
+        /// Cancels a pending guarded mesh publication without disabling this
+        /// component or its GameObject. The next Apply() installs its own
+        /// publication guard.
+        /// </summary>
+        public void CancelPendingMeshPublication()
+        {
+            pendingMeshPublicationGuard = () => false;
         }
 
         #region Profiler Markers
@@ -151,14 +222,22 @@ namespace DaggerfallWorkshop
             if (isUnmanagedMemoryAllocated == 0) AllocateUnmanagedMemory();
         }
 
-        void OnDestroy()
-        {
-            // make sure there are no unfinished jobs:
-            Dependency.Complete();
-            UvAnimationDependency.Complete();
+void OnDestroy()
+{
+    // Editor play-mode callbacks can reach cleanup after the native component is destroyed.
+    if (this != null)
+    {
+        StopAllCoroutines();
+        CancelInvoke();
+    }
 
-            if (isUnmanagedMemoryAllocated == 1) DeallocateUnmanagedMemory();
-        }
+    // Make sure there are no unfinished jobs before disposing their native data.
+    Dependency.Complete();
+    UvAnimationDependency.Complete();
+
+    if (isUnmanagedMemoryAllocated == 1)
+        DeallocateUnmanagedMemory();
+}
 
         void OnDisable()
         {
@@ -167,6 +246,30 @@ namespace DaggerfallWorkshop
 
         void Update()
         {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.BillboardBatchAnimation,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Billboards))
+                return;
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.PresentationRenderSource))
+            {
+                PortableRuntimeV2SourceTimings.Count(
+                    PortableRuntimeV2SourceTimingCounter.BillboardBatchUpdateCalls);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.BillboardBatchUpdate))
+            {
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.BillboardBatchUpdates);
+            PortableRuntimeV2FrameWorkDiagnostics.RecordMeaningfulWork(
+                PortableRuntimeV2FrameWorkSubsystem.BillboardBatchUpdate);
+#endif
             // Stop coroutine if frames per second drops to 0
             if (FramesPerSecond == 0 && lastFramesPerSecond > 0)
                 StopCoroutine(AnimateBillboards());
@@ -182,6 +285,12 @@ namespace DaggerfallWorkshop
                 StartCoroutine(AnimateBillboards());
                 restartAnims = false;
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         IEnumerator AnimateBillboards()
@@ -191,6 +300,16 @@ namespace DaggerfallWorkshop
 
             while (true)
             {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.BillboardBatchAnimation,
+                    this,
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Billboards))
+                {
+                    yield return wait;
+                    continue;
+                }
+#endif
                 if (FramesPerSecond > framesPerSecondInUse || FramesPerSecond < framesPerSecondInUse)
                 {
                     framesPerSecondInUse = FramesPerSecond;
@@ -198,6 +317,10 @@ namespace DaggerfallWorkshop
                 }
 
                 // Tick animation when valid
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                    PortableRuntimeV2FrameWorkOperation.BillboardAnimationTicks);
+#endif
                 ___tick.Begin();
                 int numBillboardsToAnimate = meshUVs.Length / vertsPerQuad;
                 if (
@@ -234,7 +357,7 @@ namespace DaggerfallWorkshop
 
             Assert.AreEqual(expected: (byte)0, actual: isUnmanagedMemoryAllocated);
 
-            billboardData = new NativeList<BillboardItem>(initialCapacity: maxBillboardCount, Allocator.Persistent);
+            billboardData = new NativeList<BillboardItem>(initialCapacity: initialBillboardCapacity, Allocator.Persistent);
             meshVertices = new NativeArray<float3>(0, Allocator.Persistent);
             meshNormals = new NativeArray<float3>(0, Allocator.Persistent);
             meshIndices = new NativeArray<ushort>(0, Allocator.Persistent);
@@ -302,6 +425,10 @@ namespace DaggerfallWorkshop
             dfUnity.MaterialReader.GetCachedMaterialAtlas(archive, out cachedMaterial);
             ___getCachedMaterialAtlas.End();
 
+            // Diagnostic-only atlas size probe; logs nothing unless
+            // DFU_BILLBOARD_ATLAS_DYNAMIC=1. Never changes the atlas.
+            PortableRuntimeV2BillboardAtlasSizing.LogArchive(archive, size, cachedMaterial);
+
             // Steal textures from source material
             ___stealTextureFromSourceMaterial.Begin();
             Texture albedoMap = material.mainTexture;
@@ -312,21 +439,52 @@ namespace DaggerfallWorkshop
             // Create local material
             ___createLocalMaterial.Begin();
             // TODO: This should be created by MaterialReader
-            Shader shader = (DaggerfallUnity.Settings.NatureBillboardShadows) ?
-                Shader.Find(MaterialReader._DaggerfallBillboardBatchShaderName) :
-                Shader.Find(MaterialReader._DaggerfallBillboardBatchNoShadowsShaderName);
+            bool exteriorCityNatureBatch = false;
+            if (PortableRuntimeV2RK3326Profile.IsNatureTextureArchive(archive))
+            {
+                DaggerfallLocation location = GetComponentInParent<DaggerfallLocation>();
+                if (location != null)
+                {
+                    exteriorCityNatureBatch =
+                        PortableRuntimeV2RK3326Profile.ShouldUseRK3326ExteriorCityNatureBatchLighting(
+                            PortableRuntimeV2RK3326Profile.IsActive,
+                            archive,
+                            location.Summary.LocationType);
+                }
+            }
+
+            Shader shader = PortableRuntimeV2RK3326Profile.GetBillboardBatchShader(
+                archive, exteriorCityNatureBatch);
+            if (shader == null)
+            {
+                shader = (DaggerfallUnity.Settings.NatureBillboardShadows) ?
+                    Shader.Find(MaterialReader._DaggerfallBillboardBatchShaderName) :
+                    Shader.Find(MaterialReader._DaggerfallBillboardBatchNoShadowsShaderName);
+            }
+            usesLeanRK3326VertexLayout = IsLeanRK3326BatchShader(shader);
             Material atlasMaterial = new Material(shader);
             atlasMaterial.mainTexture = albedoMap;
+            if (PortableRuntimeV2RK3326Profile.IsNatureTextureArchive(archive) &&
+                shader != null &&
+                shader.name == PortableRuntimeV2RK3326Profile.BillboardBatchShaderName)
+            {
+                atlasMaterial.EnableKeyword(PortableRuntimeV2RK3326Profile.NatureTorchFragmentKeyword);
+                // Nature-only lab switch: DFU_BILLBOARD_LAMP_LIGHT=0 cuts the city
+                // lamp loop from this batch. Lights (210) and animals (201) never
+                // reach this block: IsNatureTextureArchive covers 500..511 only.
+                if (PortableRuntimeV2BillboardLampLight.ShouldEnableNoLampKeyword(archive))
+                    atlasMaterial.EnableKeyword(PortableRuntimeV2BillboardLampLight.NoLampKeyword);
+            }
             ___createLocalMaterial.End();
 
             // Assign other maps
             ___assignOtherMaps.Begin();
-            if (normalMap != null)
+            if (normalMap != null && shader != null && shader.name != PortableRuntimeV2RK3326Profile.BillboardBatchShaderName)
             {
                 atlasMaterial.SetTexture(Uniforms.BumpMap, normalMap);
                 atlasMaterial.EnableKeyword(KeyWords.NormalMap);
             }
-            if (emissionMap != null)
+            if (emissionMap != null && atlasMaterial.HasProperty(Uniforms.EmissionMap))
             {
                 atlasMaterial.SetTexture(Uniforms.EmissionMap, emissionMap);
                 atlasMaterial.SetColor(Uniforms.EmissionColor, material.GetColor(Uniforms.EmissionColor));
@@ -340,7 +498,8 @@ namespace DaggerfallWorkshop
             meshRenderer.receiveShadows = false;
 
             // Set shadow casting mode - force off for lights
-            if (archive == Utility.TextureReader.LightsTextureArchive)
+            if (archive == Utility.TextureReader.LightsTextureArchive ||
+                shader == null || shader.name == PortableRuntimeV2RK3326Profile.BillboardBatchShaderName)
                 meshRenderer.shadowCastingMode = ShadowCastingMode.Off;
             else
                 meshRenderer.shadowCastingMode = ShadowCasting;
@@ -376,15 +535,22 @@ namespace DaggerfallWorkshop
             customMaterial = material;
 
             // Create local material from source
-            Shader shader = (DaggerfallUnity.Settings.NatureBillboardShadows) ?
-                Shader.Find(MaterialReader._DaggerfallBillboardBatchShaderName) :
-                Shader.Find(MaterialReader._DaggerfallBillboardBatchNoShadowsShaderName);
+            Shader shader = PortableRuntimeV2RK3326Profile.GetBillboardBatchShader();
+            if (shader == null)
+            {
+                shader = (DaggerfallUnity.Settings.NatureBillboardShadows) ?
+                    Shader.Find(MaterialReader._DaggerfallBillboardBatchShaderName) :
+                    Shader.Find(MaterialReader._DaggerfallBillboardBatchNoShadowsShaderName);
+            }
+            usesLeanRK3326VertexLayout = IsLeanRK3326BatchShader(shader);
             Material atlasMaterial = new Material(shader);
             atlasMaterial.mainTexture = customMaterial.mainTexture;
 
             // Assign renderer properties
             meshRenderer.sharedMaterial = atlasMaterial;
             meshRenderer.receiveShadows = false;
+            if (shader != null && shader.name == PortableRuntimeV2RK3326Profile.BillboardBatchShaderName)
+                meshRenderer.shadowCastingMode = ShadowCastingMode.Off;
             FramesPerSecond = 0;
         }
 
@@ -393,11 +559,20 @@ namespace DaggerfallWorkshop
         /// </summary>
         public void Clear()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.BeginStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BillboardClear);
+#endif
             ___Clear.Begin();
+            // A cancelled or superseded terrain scan must not leave the batch
+            // in its fast append mode for a later caller.
+            bulkBasicItemSubmissionActive = false;
+            bulkBasicItemSubmissionSynchronized = false;
 
             if (isUnmanagedMemoryAllocated == 1)
             {
                 Dependency.Complete();// make sure there are no unfinished jobs
+                UvAnimationDependency.Complete();// animation also reads/writes billboardData
                 billboardData.Clear();
             }
             else
@@ -406,6 +581,10 @@ namespace DaggerfallWorkshop
             }
 
             ___Clear.End();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BillboardClear);
+#endif
         }
 
         /// <summary>
@@ -420,9 +599,72 @@ namespace DaggerfallWorkshop
         [System.Obsolete("Use " + nameof(AddItemsAsync) + " instead. Reason: billboards are never added in amount of one.")]
         public void AddItem(int record, Vector3 localPosition)
         {
+            AddBasicItem(record, localPosition, true);
+        }
+
+        /// <summary>
+        /// Begins a bounded, ordered append phase for RK3326 nature billboards.
+        /// The list grows on demand up to the batch limit, so this reuses its
+        /// storage and defers job completion until the first accepted item in
+        /// a nature slice. Random frame selection still happens at each source
+        /// record's original position in the scan.
+        /// </summary>
+        public bool BeginBulkAdd()
+        {
+            if (bulkBasicItemSubmissionActive || !usesLeanRK3326VertexLayout ||
+                customMaterial != null || cachedMaterial.key == 0)
+                return false;
+
+            bulkBasicItemSubmissionActive = true;
+            bulkBasicItemSubmissionSynchronized = false;
+            return true;
+        }
+
+        /// <summary>
+        /// Appends one source item during an ordered bulk phase. Returns false
+        /// when no phase is active so callers can retain the stock AddItem
+        /// path. No job writer or parallel append is used: stock order and
+        /// UnityEngine.Random call order are preserved.
+        /// </summary>
+        public bool AddItemBulk(int record, Vector3 localPosition)
+        {
+            if (!bulkBasicItemSubmissionActive)
+                return false;
+
+            if (!bulkBasicItemSubmissionSynchronized)
+            {
+                Dependency.Complete();
+                UvAnimationDependency.Complete();
+                bulkBasicItemSubmissionSynchronized = true;
+            }
+
+            AddBasicItem(record, localPosition, false);
+            return true;
+        }
+
+        /// <summary>Ends an ordered bulk append phase.</summary>
+        public void EndBulkAdd()
+        {
+            bulkBasicItemSubmissionActive = false;
+            bulkBasicItemSubmissionSynchronized = false;
+        }
+
+        private void AddBasicItem(int record, Vector3 localPosition, bool completeDependency)
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            bool diagnosticAddItem = PortableRuntimeV2TerrainTransitionDiagnostic.IsActive;
+            if (diagnosticAddItem)
+                PortableRuntimeV2TerrainTransitionDiagnostic.BeginStage(
+                    PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BillboardAddItem);
+#endif
             ___AddItem.Begin();
 
-            Dependency.Complete();// make sure there are no unfinished jobs
+            if (completeDependency)
+            {
+                Dependency.Complete();// make sure there are no unfinished jobs
+                // The list can grow below; no job may keep a view of the old allocation.
+                UvAnimationDependency.Complete();
+            }
 
             // make sure unmanaged memory is allocated
             if (isUnmanagedMemoryAllocated == 0) AllocateUnmanagedMemory();
@@ -431,6 +673,11 @@ namespace DaggerfallWorkshop
             if (customMaterial != null)
             {
                 ___AddItem.End();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (diagnosticAddItem)
+                    PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                        PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BillboardAddItem);
+#endif
                 throw new System.Exception("Cannot use with custom material. Use AddItem(Rect rect, Vector2 size, Vector2 scale, Vector3 localPosition) overload instead.");
             }
 
@@ -439,6 +686,11 @@ namespace DaggerfallWorkshop
             {
                 DaggerfallUnity.LogMessage("DaggerfallBillboardBatch: Must call SetMaterial() before adding items.", true);
                 ___AddItem.End();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (diagnosticAddItem)
+                    PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                        PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BillboardAddItem);
+#endif
                 return;
             }
 
@@ -447,6 +699,11 @@ namespace DaggerfallWorkshop
             {
                 DaggerfallUnity.LogMessage("DaggerfallBillboardBatch: Maximum batch size reached.", true);
                 ___AddItem.End();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (diagnosticAddItem)
+                    PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                        PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BillboardAddItem);
+#endif
                 return;
             }
 
@@ -467,6 +724,11 @@ namespace DaggerfallWorkshop
             billboardData.Add(billboard);
 
             ___AddItem.End();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (diagnosticAddItem)
+                PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                    PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BillboardAddItem);
+#endif
         }
 
         /// <summary>
@@ -495,11 +757,22 @@ namespace DaggerfallWorkshop
             // make sure unmanaged memory is allocated
             if (isUnmanagedMemoryAllocated == 0) AllocateUnmanagedMemory();
 
+            // Retire the previous append and UV jobs before reading Length or
+            // resizing: the parallel writer advances Length only when it runs,
+            // and a live UV job holds a view of the old allocation.
+            Dependency.Complete();
+            UvAnimationDependency.Complete();
+
             // Limit maximum billboards in batch
             int available = maxBillboardCount - billboardData.Length;
             int numItemsToAdd = math.min(available, items.Length);
             if (numItemsToAdd != 0)
             {
+                // The parallel writer never grows the list. Reserve before
+                // scheduling.
+                if (billboardData.Length + numItemsToAdd > billboardData.Capacity)
+                    billboardData.SetCapacity(billboardData.Length + numItemsToAdd);
+
                 ___schedule.Begin();
                 AddItemsJob job = new AddItemsJob
                 {
@@ -549,7 +822,8 @@ namespace DaggerfallWorkshop
             ___AddItem.Begin();
 
             Dependency.Complete();// make sure there are no unfinished jobs
-            
+            UvAnimationDependency.Complete();// the list can grow; no job may keep the old view
+
             // make sure unmanaged memory is allocated
             if (isUnmanagedMemoryAllocated == 0) AllocateUnmanagedMemory();
 
@@ -587,7 +861,18 @@ namespace DaggerfallWorkshop
 
             // make sure unmanaged memory is allocated
             if (isUnmanagedMemoryAllocated == 0) AllocateUnmanagedMemory();
-            
+
+            // Retire the previous append and UV jobs before reading Length or
+            // resizing: the parallel writer advances Length only when it runs,
+            // and a live UV job holds a view of the old allocation.
+            Dependency.Complete();
+            UvAnimationDependency.Complete();
+
+            // The parallel writer never grows the list. Reserve before
+            // scheduling.
+            if (billboardData.Length + items.Length > billboardData.Capacity)
+                billboardData.SetCapacity(billboardData.Length + items.Length);
+
             ___schedule.Begin();
             AddCustomItemsJob job = new AddCustomItemsJob
             {
@@ -621,6 +906,35 @@ namespace DaggerfallWorkshop
         /// </summary>
         public void Apply()
         {
+            Apply(null);
+        }
+
+        /// <summary>
+        /// Applies items and optionally guards the delayed mesh publication.
+        /// A null guard preserves the existing behavior for non-terrain
+        /// callers.
+        /// </summary>
+        public void Apply(System.Func<bool> publicationGuard)
+        {
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.PresentationRenderSource))
+            {
+                PortableRuntimeV2SourceTimings.Count(
+                    PortableRuntimeV2SourceTimingCounter.BillboardApplyCalls);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.BillboardApplyCalls);
+            PortableRuntimeV2FrameWorkDiagnostics.RecordExpensiveOperation(
+                PortableRuntimeV2FrameWorkSubsystem.BillboardBatchUpdate);
+#endif
+            pendingMeshPublicationGuard = publicationGuard;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.BeginStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BillboardApply);
+#endif
             ___Apply.Begin();
 
             // Apply material
@@ -641,6 +955,19 @@ namespace DaggerfallWorkshop
             UpdateName();
 
             ___Apply.End();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BillboardApply);
+            PortableRuntimeV2TerrainTransitionDiagnostic.RecordBillboardApplyScheduled(billboardData.Length);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.BillboardItemsSubmitted,
+                billboardData.Length);
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         #region Editor Support
@@ -679,6 +1006,23 @@ namespace DaggerfallWorkshop
 
         #region Private Methods
 
+        private static bool IsLeanRK3326BatchShader(Shader shader)
+        {
+            return shader != null &&
+                   shader.name == PortableRuntimeV2RK3326Profile.BillboardBatchShaderName;
+        }
+
+        private bool CanKeepBillboardMeshVertexLayout()
+        {
+            if (billboardMesh == null || billboardMesh.vertexCount != meshVertices.Length)
+                return false;
+
+            // Both layouts retain POSITION, TANGENT, UV0, and indices. The
+            // only attribute omitted by the RK3326 batch shader is NORMAL.
+            bool hasNormal = billboardMesh.HasVertexAttribute(VertexAttribute.Normal);
+            return hasNormal == !usesLeanRK3326VertexLayout;
+        }
+
 
         /// <summary> Resizes when it's size is invalid. </summary>
         void ResizeMeshBuffers()
@@ -693,10 +1037,17 @@ namespace DaggerfallWorkshop
                 new DeallocateArrayJob<float3>(meshVertices).Schedule(Dependency);
                 meshVertices = new NativeArray<float3>(numVertices, Allocator.Persistent);
             }
-            if (meshNormals.Length != numVertices)
+            if (!usesLeanRK3326VertexLayout && meshNormals.Length != numVertices)
             {
                 new DeallocateArrayJob<float3>(meshNormals).Schedule(Dependency);
                 meshNormals = new NativeArray<float3>(numVertices, Allocator.Persistent);
+            }
+            else if (usesLeanRK3326VertexLayout && meshNormals.Length != 0)
+            {
+                // The RK3326 batch shader has no NORMAL input. Retire any
+                // previous stock-layout buffer after its writer dependency.
+                new DeallocateArrayJob<float3>(meshNormals).Schedule(Dependency);
+                meshNormals = new NativeArray<float3>(0, Allocator.Persistent);
             }
             if (meshIndices.Length != numIndices)
             {
@@ -724,6 +1075,10 @@ namespace DaggerfallWorkshop
         /// </summary>
         private void CreateMeshForCustomMaterial()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.BeginStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BillboardCreateMesh);
+#endif
             ___CreateMeshForCustomMaterial.Begin();
 
             ___complete.Begin();
@@ -780,10 +1135,14 @@ namespace DaggerfallWorkshop
                 indices = meshIndices,
             }.Schedule(numBillboards, 128, Dependency);
 
-            JobHandle normalsJobHandle = new NormalsJob
+            JobHandle normalsJobHandle = default(JobHandle);
+            if (!usesLeanRK3326VertexLayout)
             {
-                normal = meshNormals
-            }.Schedule(meshNormals.Length, meshNormals.Length / SystemInfo.processorCount * 4, Dependency);
+                normalsJobHandle = new NormalsJob
+                {
+                    normal = meshNormals
+                }.Schedule(meshNormals.Length, meshNormals.Length / SystemInfo.processorCount * 4, Dependency);
+            }
 
             NativeArray<JobHandle> handles = new NativeArray<JobHandle>(6, Allocator.Temp);
             handles[0] = vertexJobHandle;
@@ -811,7 +1170,7 @@ namespace DaggerfallWorkshop
             else
             {
                 ___reuseMesh.Begin();
-                billboardMesh.Clear(keepVertexLayout: billboardMesh.vertexCount == meshVertices.Length);
+                billboardMesh.Clear(keepVertexLayout: CanKeepBillboardMeshVertexLayout());
                 ___reuseMesh.End();
             }
 
@@ -825,11 +1184,19 @@ namespace DaggerfallWorkshop
             Invoke(nameof(PushNewMeshData), 0);
 
             ___CreateMeshForCustomMaterial.End();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BillboardCreateMesh);
+#endif
         }
 
         // Packs all billboards into single mesh
         private void CreateMesh()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.BeginStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BillboardCreateMesh);
+#endif
             ___CreateMesh.Begin();
 
             ___complete.Begin();
@@ -902,7 +1269,12 @@ namespace DaggerfallWorkshop
             {
                 normal = meshNormals
             };
-            JobHandle normalsJobHandle = normalsJob.Schedule(meshNormals.Length, meshNormals.Length / SystemInfo.processorCount * 4, Dependency);
+            JobHandle normalsJobHandle = default(JobHandle);
+            if (!usesLeanRK3326VertexLayout)
+                normalsJobHandle = normalsJob.Schedule(
+                    meshNormals.Length,
+                    meshNormals.Length / SystemInfo.processorCount * 4,
+                    Dependency);
 
             NativeArray<JobHandle> handles = new NativeArray<JobHandle>(6, Allocator.Temp);
             handles[0] = vertexJobHandle;
@@ -930,7 +1302,7 @@ namespace DaggerfallWorkshop
             else
             {
                 // Existing mesh
-                billboardMesh.Clear(keepVertexLayout: billboardMesh.vertexCount == meshVertices.Length);
+                billboardMesh.Clear(keepVertexLayout: CanKeepBillboardMeshVertexLayout());
             }
             ___createMesh.End();
 
@@ -944,11 +1316,37 @@ namespace DaggerfallWorkshop
             Invoke(nameof(PushNewMeshData), 0);
 
             ___CreateMesh.End();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BillboardCreateMesh);
+#endif
         }
 
         /// <summary> Pushes mesh data from buffers to the GPU </summary>
         private void PushNewMeshData()
         {
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.PresentationRenderSource))
+            {
+                PortableRuntimeV2SourceTimings.Count(
+                    PortableRuntimeV2SourceTimingCounter.BillboardMeshPublicationCalls);
+#endif
+            System.Func<bool> publicationGuard = pendingMeshPublicationGuard;
+            pendingMeshPublicationGuard = null;
+            if (publicationGuard != null && !publicationGuard())
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                PortableRuntimeV2TerrainTransitionDiagnostic.RecordBillboardPushCompleted();
+#endif
+                return;
+            }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.BeginStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BillboardPushNewMeshData);
+#endif
             ___PushNewMeshData.Begin();
 
             ___complete.Begin();
@@ -963,7 +1361,8 @@ namespace DaggerfallWorkshop
 
                 ___vertexBuffer.Begin();
                 billboardMesh.SetVertices(meshVertices);// Each vertex is positioned at billboard origin
-                billboardMesh.SetNormals(meshNormals);// Standard normals
+                if (!usesLeanRK3326VertexLayout)
+                    billboardMesh.SetNormals(meshNormals);// Standard normals used by stock billboarding shaders
                 billboardMesh.SetTangents(meshTangents);// Tangent stores corners and size
                 billboardMesh.SetUVs(channel: 0, meshUVs);// Standard uv coordinates into atlas
                 ___vertexBuffer.End();
@@ -979,7 +1378,17 @@ namespace DaggerfallWorkshop
             }
             ___assignMeshData.End();
 
+            meshDataVersion++;
+
             ___PushNewMeshData.End();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2TerrainTransitionDiagnostic.EndStage(
+                PortableRuntimeV2TerrainTransitionDiagnostic.TimingStage.BillboardPushNewMeshData);
+            PortableRuntimeV2TerrainTransitionDiagnostic.RecordBillboardPushCompleted();
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         private void PushUVData()

@@ -1,93 +1,115 @@
-﻿using UnityEngine;
 using System;
 using System.Collections.Generic;
 
 namespace Wenzil.Console
 {
     /// <summary>
-    /// Utility for caching and navigating recently executed console commands. 
+    /// Bounded, in-memory history for recently submitted console commands.
+    /// Entries are stored from oldest to newest, with a draft slot after the newest entry.
     /// </summary>
     public class ConsoleInputHistory
     {
-        // Input history from most recent to oldest
-        private List<string> inputHistory;
-        public int maxCapacity;
-
-        // The go-to input entry index. The one to navigate to when first navigating up. It's usually the one most recently navigated-to.
-        private int currentInput;
-
+        private readonly List<string> inputHistory;
+        private readonly int maxCapacity;
+        private int currentIndex;
+        private string draft;
         private bool isNavigating;
+
+        public int Count { get { return inputHistory.Count; } }
 
         public ConsoleInputHistory(int maxCapacity)
         {
-            inputHistory = new List<string>(maxCapacity);
-            this.maxCapacity = maxCapacity;
+            this.maxCapacity = Math.Max(1, maxCapacity);
+            inputHistory = new List<string>(this.maxCapacity);
+            currentIndex = 0;
         }
 
         /// <summary>
-        /// Navigates up or down the input history
+        /// Moves to the previous command, saving the current input as a draft when browsing starts.
+        /// Returns false without changing the input when history is empty.
         /// </summary>
-        /// <returns>The navigated-to input entry</returns>
-        public string Navigate(bool up)
+        public bool TryNavigatePrevious(string currentInput, out string navigatedInput)
         {
-            bool down = !up;
-            
-            // When first navigating up (if there is an input entry), navigate to the go-to input entry (we actually are already there)
-            // If navigating up again, navigate to the input entry ABOVE (if there is one) the go-to input entry
-            // If navigating down at any time, navigate to the input entry BELOW (if there is one) the go-to input entry
+            navigatedInput = currentInput ?? string.Empty;
+            if (inputHistory.Count == 0)
+                return false;
+
             if (!isNavigating)
-                isNavigating = (up && inputHistory.Count > 0) || (down && currentInput > 0);
-            else if (up)
-                currentInput++;
-            if (down)
-                currentInput--;
+            {
+                draft = navigatedInput;
+                currentIndex = inputHistory.Count;
+                isNavigating = true;
+            }
 
-            currentInput = Mathf.Clamp(currentInput, 0, inputHistory.Count - 1);
+            if (currentIndex > 0)
+                currentIndex--;
 
-            // Return the navigated-to input entry
-            if (isNavigating)
-                return inputHistory[currentInput];
-            else
-                return "";
+            navigatedInput = inputHistory[currentIndex];
+            return true;
         }
 
         /// <summary>
-        /// Add a new input entry to the input history.
+        /// Moves to the next command, restoring the saved draft after the newest entry.
+        /// Returns false when history browsing has not started.
+        /// </summary>
+        public bool TryNavigateNext(out string navigatedInput)
+        {
+            navigatedInput = draft ?? string.Empty;
+            if (!isNavigating)
+                return false;
+
+            if (currentIndex < inputHistory.Count - 1)
+            {
+                currentIndex++;
+                navigatedInput = inputHistory[currentIndex];
+                return true;
+            }
+
+            string savedDraft = draft ?? string.Empty;
+            ResetNavigation();
+            navigatedInput = savedDraft;
+            return true;
+        }
+
+        /// <summary>
+        /// Adds a submitted command. Empty inputs are ignored and consecutive case-insensitive
+        /// duplicates remain suppressed, matching the console's previous history behavior.
         /// </summary>
         public void AddNewInputEntry(string input)
         {
-            // Give the opportunity to "first" navigate up again, so that we can resume navigating up from the go-to input entry
-            isNavigating = false;
+            ResetNavigation();
 
-            // Don't add the same input twice in a row
-            if (inputHistory.Count > 0 && input.Equals(inputHistory[0], StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrWhiteSpace(input))
                 return;
 
-            // If we went over capacity, remove the oldest input entry to make room for a new one
-            if (inputHistory.Count == maxCapacity)
-                inputHistory.RemoveAt(maxCapacity - 1);
-            
-            // Insert the new input entry
-            inputHistory.Insert(0, input);
+            if (inputHistory.Count > 0 &&
+                string.Equals(inputHistory[inputHistory.Count - 1], input, StringComparison.OrdinalIgnoreCase))
+                return;
 
-            // If the go-to input entry was removed for capacity reasons, then the new input entry becomes go-to input entry
-            if (currentInput == maxCapacity - 1)
-                currentInput = 0;
-            // Otherwise make sure the go-to input entry remains the same by shifting the index
-            // Note that if there was no input entry before, then the go-to input entry index remains 0 which is the new input entry
-            else
-                currentInput = Mathf.Clamp(++currentInput, 0, inputHistory.Count - 1);
-            
-            // If the new input entry is different than the go-to input entry, then it becomes the go-to input entry
-            if (!input.Equals(inputHistory[currentInput], StringComparison.OrdinalIgnoreCase))
-                currentInput = 0;
+            inputHistory.Add(input);
+            if (inputHistory.Count > maxCapacity)
+                inputHistory.RemoveAt(0);
+
+            currentIndex = inputHistory.Count;
         }
 
+        /// <summary>
+        /// Ends an active browse without removing commands from the current-session history.
+        /// </summary>
+        public void ResetNavigation()
+        {
+            currentIndex = inputHistory.Count;
+            draft = null;
+            isNavigating = false;
+        }
+
+        /// <summary>
+        /// Clears all history entries and returns navigation to the initial state.
+        /// </summary>
         public void Clear()
         {
             inputHistory.Clear();
-            currentInput = 0;
-            isNavigating = false;
+            ResetNavigation();
         }
     }
 }

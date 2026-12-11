@@ -23,6 +23,7 @@ using DaggerfallWorkshop.Utility.AssetInjection;
 using DaggerfallConnect.FallExe;
 using DaggerfallWorkshop.Game.Utility.ModSupport;
 using DaggerfallWorkshop.Game.Utility.ModSupport.ModSettings;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace Wenzil.Console
 {
@@ -60,6 +61,9 @@ namespace Wenzil.Console
             ConsoleCommandsDatabase.RegisterCommand(OpenDoor.name, OpenDoor.description, OpenDoor.usage, OpenDoor.Execute);
             ConsoleCommandsDatabase.RegisterCommand(ActivateAction.name, ActivateAction.description, ActivateAction.usage, ActivateAction.Execute);
             ConsoleCommandsDatabase.RegisterCommand(KillAllEnemies.name, KillAllEnemies.description, KillAllEnemies.usage, KillAllEnemies.Execute);
+#if PORTABLE_RUNTIME_V2_DUNGEONBLOCK_CULLING_DIAGNOSTIC
+            ConsoleCommandsDatabase.RegisterCommand(DungeonBlockCullingDiagnostic.name, DungeonBlockCullingDiagnostic.description, DungeonBlockCullingDiagnostic.usage, DungeonBlockCullingDiagnostic.Execute);
+#endif
             ConsoleCommandsDatabase.RegisterCommand(TransitionToExterior.name, TransitionToExterior.description, TransitionToExterior.usage, TransitionToExterior.Execute);
             ConsoleCommandsDatabase.RegisterCommand(SetHealth.name, SetHealth.description, SetHealth.usage, SetHealth.Execute);
             ConsoleCommandsDatabase.RegisterCommand(RerollMaxHealth.name, RerollMaxHealth.description, RerollMaxHealth.usage, RerollMaxHealth.Execute);
@@ -1586,6 +1590,82 @@ namespace Wenzil.Console
                 return string.Format("Finished.  Killed: {0} enemies.", count);
             }
         }
+
+#if PORTABLE_RUNTIME_V2_DUNGEONBLOCK_CULLING_DIAGNOSTIC
+        /// <summary>
+        /// Release-equivalent device-test A/B switch. This command exists only
+        /// in the dedicated DungeonBlock diagnostic APK.
+        /// </summary>
+        private static class DungeonBlockCullingDiagnostic
+        {
+            public static readonly string name = "dungeonblocks";
+            public static readonly string description = "Compare mature Enemy plus selective DungeonBlock culling in the diagnostic build";
+            public static readonly string usage = "dungeonblocks <on|off|status>";
+
+            public static string Execute(params string[] args)
+            {
+                if (args == null || args.Length == 0 ||
+                    string.Equals(args[0], "status", StringComparison.OrdinalIgnoreCase))
+                    return BuildStatus();
+
+                if (args.Length != 1)
+                    return usage;
+
+                if (string.Equals(args[0], "off", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!PortableRuntimeV2PortableHandheldProfile.TrySetLegacyObjectDistanceCullingQualificationOverride(false))
+                        return "DungeonBlock culling OFF request failed.";
+
+                    return "DungeonBlock culling OFF requested; the culler will restore owned block visuals on its next update. Use 'dungeonblocks status' and wait for owned=0 before switching ON again.";
+                }
+
+                if (string.Equals(args[0], "on", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!Application.isPlaying || !PortableRuntimeV2PortableHandheldProfile.IsActive)
+                        return "DungeonBlock culling ON requires the active RK3326 runtime profile.";
+
+                    if (PortableRuntimeV2PortableHandheldProfile.IsLegacyDungeonBlockCullingQualificationActive)
+                        return "DungeonBlock culling is already ON.";
+
+                    int enemyAndDungeonBlockMask =
+                        (1 << (int)CulledGameObjectCategory.Enemy) |
+                        (1 << (int)CulledGameObjectCategory.DungeonBlock);
+                    if (!PortableRuntimeV2PortableHandheldProfile.TrySetLegacyObjectDistanceCullingQualificationCategoryMask(enemyAndDungeonBlockMask))
+                        return "DungeonBlock culling ON deferred: wait until status reports owned=0, then retry.";
+
+                    if (!PortableRuntimeV2PortableHandheldProfile.TrySetLegacyObjectDistanceCullingQualificationOverride(true))
+                        return "DungeonBlock culling ON requires initialized gameplay on the active RK3326 runtime profile.";
+
+                    return "DungeonBlock culling ON requested with the mature Enemy culler enabled. Selective block rendering culling is active; RDB arrays remain in their production mode.";
+                }
+
+                return usage;
+            }
+
+            private static string BuildStatus()
+            {
+                CulledGameObjectManager manager = CulledGameObjectManager.Instance;
+                if (manager == null)
+                {
+                    return "DungeonBlock culling=" +
+                        (PortableRuntimeV2PortableHandheldProfile.IsLegacyDungeonBlockCullingQualificationActive ? "ON" : "OFF") +
+                        "; culler manager unavailable; " +
+                        PortableRuntimeV2RdbCombinedModelsArrayOwner.BuildDiagnosticsSummary();
+                }
+
+                CulledGameObjectManager.DiagnosticSnapshot snapshot = manager.GetDiagnosticSnapshot();
+                return string.Format(
+                    "DungeonBlock culling={0}; roots registered={1} active={2} inactive={3}; owned={4}; culler logicallyEnabled={5}; arrays: {6}",
+                    PortableRuntimeV2PortableHandheldProfile.IsLegacyDungeonBlockCullingQualificationActive ? "ON" : "OFF",
+                    snapshot.RegisteredDungeonBlocks,
+                    snapshot.ActiveDungeonBlocks,
+                    snapshot.InactiveDungeonBlocks,
+                    snapshot.OwnedDungeonBlocks,
+                    snapshot.LogicallyEnabled,
+                    PortableRuntimeV2RdbCombinedModelsArrayOwner.BuildDiagnosticsSummary());
+            }
+        }
+#endif
 
 
         private static class GetLocationMapPixel

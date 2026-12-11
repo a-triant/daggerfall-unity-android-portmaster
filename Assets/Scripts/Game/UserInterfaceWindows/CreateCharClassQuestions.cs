@@ -39,11 +39,18 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         const float questionTop = 135f;
         const int questionWidth = 156;
         const int questionHeight = 45;
+        const float questionTextScaleSDF = 1.6f;
+        const float questionTextScaleClassic = 1.2f;
+        const float questionScrollTop = 88f;
+        const float questionScrollBaseHeight = 112f;
+        const float questionMaxBottomBar = 20f;
+        const float questionRollHeight = 16f;
+        const int questionTextWidth = 296;
         const int classQuestionsToken = 9000;
         const int classDescriptionsTokenBase = 2100;
         const int questionCount = 10;
         public const byte noClassIndex = 255;
-        const float leftTextOffset = 20f;
+        const float leftTextOffset = 14f;
         const float topTextOffset = 16f;
         const int roguePaletteIndex = 160;
         const int magePaletteIndex = 128;
@@ -66,6 +73,10 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         byte[] weights = new byte[] { 0, 0, 0 }; // Number of answers that steer class toward mage/rogue/warrior paths
         int questionsAnswered = 0;
         Panel questionScroll = new Panel();
+        Panel questionTopRoll;
+        Panel questionPaper;
+        Panel questionBottomRoll;
+        float questionScrollHeight;
         Panel textArea = new Panel();
         FLCPlayer rogueAnim = new FLCPlayer();
         FLCPlayer mageAnim = new FLCPlayer();
@@ -74,9 +85,12 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         bool isScrolling = false;
         bool scrollingDown = false;
         bool animPlaying = false;
-        int aIndex = 0;
-        int bIndex = 0;
-        int cIndex = 0;
+        FLCPlayer activeAnim;
+        float animStartedAt;
+        int aIndex = -1;
+        int bIndex = -1;
+        int cIndex = -1;
+        int selectedAnswer = -1;
 
         public CreateCharClassQuestions(IUserInterfaceManager uiManager)
             : base(uiManager)
@@ -117,16 +131,70 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
                 scrollTextures.Last().filterMode = DaggerfallUI.Instance.GlobalFilterMode;
             }
 
-            // Position scroll image on screen
-            questionScroll.Position = new Vector2(0, 120f);
-            questionScroll.Size = new Vector2(scrollTextures[0].width, scrollTextures[0].height);
-            questionScroll.BackgroundTexture = scrollTextures[0];
+            // Use the letterbox below the 320x200 UI when the render is 4:3
+            // (640x480, 480x360 and similar). On 16:10/16:9 there is no
+            // vertical bar and the parchment keeps its base height.
+            float uiScale = Mathf.Min(Screen.width / 320f, Screen.height / 200f);
+            float bottomBar = 0f;
+            if (uiScale > 0f)
+            {
+                float virtualHeight = Screen.height / uiScale;
+                bottomBar = Mathf.Clamp((virtualHeight - 200f) * 0.5f,
+                                        0f, questionMaxBottomBar);
+            }
+            questionScrollHeight = questionScrollBaseHeight + bottomBar;
+
+            // Position scroll image on screen. The parchment is taller and
+            // raised so the question uses the full width and most of its
+            // height is visible before the answers.
+            questionScroll.Position = new Vector2(0, questionScrollTop);
+            questionScroll.Size = new Vector2(scrollTextures[0].width, questionScrollHeight);
             questionScroll.Parent = NativePanel;
-            textArea.Position = new Vector2(leftTextOffset, 120f + topTextOffset);
-            textArea.Size = new Vector2(scrollTextures[0].width, scrollTextures[0].height - topTextOffset * 2f);
+
+            // Compose the parchment from three cropped strips so the rolled
+            // ends keep their aspect while the flat paper is tall enough for
+            // the larger text. BackgroundCroppedRect.y is measured from the
+            // bottom of the source texture.
+            float textureWidth = scrollTextures[0].width;
+            float textureHeight = scrollTextures[0].height;
+            questionTopRoll = new Panel
+            {
+                Position = Vector2.zero,
+                Size = new Vector2(textureWidth, questionRollHeight),
+                BackgroundTexture = scrollTextures[0],
+                BackgroundTextureLayout = BackgroundLayout.Cropped,
+                BackgroundCroppedRect = new Rect(0, textureHeight - questionRollHeight,
+                                                 textureWidth, questionRollHeight),
+                Parent = questionScroll
+            };
+            questionPaper = new Panel
+            {
+                Position = new Vector2(0, questionRollHeight),
+                Size = new Vector2(textureWidth, questionScrollHeight - questionRollHeight * 2f),
+                BackgroundTexture = scrollTextures[0],
+                BackgroundTextureLayout = BackgroundLayout.Cropped,
+                BackgroundCroppedRect = new Rect(0, questionRollHeight,
+                                                 textureWidth,
+                                                 textureHeight - questionRollHeight * 2f),
+                Parent = questionScroll
+            };
+            questionBottomRoll = new Panel
+            {
+                Position = new Vector2(0, questionScrollHeight - questionRollHeight),
+                Size = new Vector2(textureWidth, questionRollHeight),
+                BackgroundTexture = scrollTextures[0],
+                BackgroundTextureLayout = BackgroundLayout.Cropped,
+                BackgroundCroppedRect = new Rect(0, 0, textureWidth, questionRollHeight),
+                Parent = questionScroll
+            };
+            questionScroll.Components.Add(questionTopRoll);
+            questionScroll.Components.Add(questionPaper);
+            questionScroll.Components.Add(questionBottomRoll);
+
+            textArea.Position = new Vector2(leftTextOffset, questionScrollTop + topTextOffset);
+            textArea.Size = new Vector2(questionTextWidth, questionScrollHeight - topTextOffset * 2f);
             textArea.Parent = NativePanel;
             NativePanel.Components.Add(textArea);
-            NativePanel.Components.Add(questionScroll);
 
             // Setup question label
             questionIndices = GetQuestions();
@@ -165,12 +233,27 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             NativePanel.Components.Add(mageAnim);
             NativePanel.Components.Add(warriorAnim);
 
+            // The parchment is foreground UI: add it after the three
+            // constellation animations so the raised top roll covers their
+            // overlapping lower rows instead of being painted over.
+            NativePanel.Components.Add(questionScroll);
+
             IsSetup = true;
         }
 
         public override void Update()
         {
             base.Update();
+
+            // Never let a stalled constellation animation lock the question
+            // screen. A normal animation ends through CEL_OnAnimEnd first.
+            if (animPlaying && Time.realtimeSinceStartup - animStartedAt > 5f)
+            {
+                Debug.LogWarning("CreateCharClassQuestions: animation timeout, advancing");
+                if (activeAnim != null)
+                    activeAnim.BackgroundTexture = null;
+                FinishAnswerAnimation();
+            }
 
             // User picked an answer with a key
             if (Input.GetKeyDown(KeyCode.A))
@@ -179,6 +262,26 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
                 AnswerAndPlayAnim(1);
             else if (Input.GetKeyDown(KeyCode.C))
                 AnswerAndPlayAnim(2);
+
+            // Controller: D-pad selects a), b) or c), A confirms.
+            if (!animPlaying && questionsAnswered < questionCount)
+            {
+                if (Input.GetKeyDown(KeyCode.JoystickButton16) ||
+                    Input.GetKeyDown(KeyCode.UpArrow))
+                {
+                    SelectAnswer(selectedAnswer <= 0 ? 0 : selectedAnswer - 1);
+                }
+                else if (Input.GetKeyDown(KeyCode.JoystickButton17) ||
+                         Input.GetKeyDown(KeyCode.DownArrow))
+                {
+                    SelectAnswer(selectedAnswer < 0
+                                     ? 0
+                                     : Mathf.Min(2, selectedAnswer + 1));
+                }
+                if (selectedAnswer >= 0 &&
+                    Input.GetKeyDown(KeyCode.JoystickButton0))
+                    AnswerAndPlayAnim(selectedAnswer);
+            }
 
             float movement = InputManager.Instance.GetUIScrollMovement();
             if (movement > 0.1f)
@@ -192,13 +295,13 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
                 if (scrollingDown && questionLabel.Position.y + questionLabel.Size.y > questionScroll.Size.y - topTextOffset)
                 {
                     scrollFrame = (scrollFrame + 1) % scrollTextures.Count;
-                    questionScroll.BackgroundTexture = scrollTextures[scrollFrame];
+                    ApplyScrollFrame();
                     questionLabel.Position = new Vector2(questionLabel.Position.x, questionLabel.Position.y - 1f);
                 }
                 else if (!scrollingDown && questionLabel.Position.y < topTextOffset)
                 {
                     scrollFrame = scrollFrame - 1 < 0 ? scrollTextures.Count - 1 : scrollFrame - 1;
-                    questionScroll.BackgroundTexture = scrollTextures[scrollFrame];
+                    ApplyScrollFrame();
                     questionLabel.Position = new Vector2(questionLabel.Position.x, questionLabel.Position.y + 1f);
                 }
             }
@@ -254,39 +357,213 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
         private void DisplayQuestion(int questionIndex)
         {
+            selectedAnswer = -1;
+            aIndex = -1;
+            bIndex = -1;
+            cIndex = -1;
+            isScrolling = false;
+            scrollingDown = false;
+            if (questionLabel != null)
+                questionScroll.Components.Remove(questionLabel);
             questionLabel.Clear();
+            float questionTextScale = DaggerfallUI.DefaultFont.IsSDFCapable
+                ? questionTextScaleSDF
+                : questionTextScaleClassic;
             questionLabel = new MultiFormatTextLabel
             {
                 Position = new Vector2(leftTextOffset, topTextOffset),
-                Size = new Vector2(320f, 0f), // make sure it has enough space - allow it to run off the screen
+                Size = new Vector2(questionTextWidth, 0f),
                 TextColor = Color.black,
+                TextScale = questionTextScale,
+                WrapText = true,
+                WrapWords = true,
+                MaxTextWidth = questionTextWidth,
                 ShadowPosition = new Vector2(0f, 0f),
                 Parent = questionScroll,
                 RestrictedRenderAreaCoordinateType = BaseScreenComponent.RestrictedRenderArea_CoordinateType.CustomParent
             };
-            string[] lines = questionLibrary[questionIndex].Split("\r\n".ToCharArray()).Where(x => x != string.Empty).ToArray();
-            List<TextFile.Token> tokens = new List<TextFile.Token>();
-            foreach (string line in lines)
-            {
-                tokens.Add(TextFile.CreateTextToken(line));
-                tokens.Add(TextFile.CreateFormatToken(TextFile.Formatting.NewLine));
-            }
             questionLabel.RestrictedRenderAreaCustomParent = textArea;
-            questionLabel.SetText(tokens.ToArray());
+            questionLabel.SetText(BuildQuestionTokens(questionLibrary[questionIndex]).ToArray());
             questionScroll.Components.Add(questionLabel);
             scrollFrame = 0;
-            questionScroll.BackgroundTexture = scrollTextures[0];
-            for (int i = 0; i < questionLabel.TextLabels.Count; i++)
+            ApplyScrollFrame();
+            for (int i = 1; i < questionLabel.TextLabels.Count; i++)
             {
                 TextLabel label = questionLabel.TextLabels[i];
 
-                if (label.Text.Contains("a)"))
+                if (label.Text.StartsWith("a)"))
                     aIndex = i;
-                else if (label.Text.Contains("b)"))
+                else if (label.Text.StartsWith("b)"))
                     bIndex = i;
-                else if (label.Text.Contains("c)"))
+                else if (label.Text.StartsWith("c)"))
                     cIndex = i;
             }
+
+            // BuildQuestionTokens always emits the paragraph followed by the
+            // three answer groups. Fall back to those fixed indices if a text
+            // scan ever misses a marker, so the parchment cannot go silent.
+            if (aIndex < 0 || bIndex <= aIndex || cIndex <= bIndex)
+            {
+                if (questionLabel.TextLabels.Count == 4)
+                {
+                    aIndex = 1;
+                    bIndex = 2;
+                    cIndex = 3;
+                }
+            }
+            Debug.Log("CreateCharClassQuestions: question=" + questionIndex +
+                      " labels=" + questionLabel.TextLabels.Count +
+                      " answers=" + aIndex + "/" + bIndex + "/" + cIndex);
+            UpdateAnswerHighlight();
+        }
+
+        /// <summary>
+        /// Joins the question paragraph and each answer into single strings so
+        /// the parchment can wrap them to its full width instead of keeping
+        /// the short line breaks of the source text.
+        /// </summary>
+        private static List<TextFile.Token> BuildQuestionTokens(string questionText)
+        {
+            string[] lines = questionText.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+            List<string> questionLines = new List<string>();
+            List<List<string>> answerLines = new List<List<string>>();
+            List<string> currentAnswer = null;
+
+            foreach (string rawLine in lines)
+            {
+                string line = rawLine.Trim();
+                if (string.IsNullOrEmpty(line))
+                    continue;
+
+                if (line.StartsWith("a)") || line.StartsWith("b)") || line.StartsWith("c)"))
+                {
+                    currentAnswer = new List<string>();
+                    answerLines.Add(currentAnswer);
+                }
+
+                if (currentAnswer == null)
+                    questionLines.Add(line);
+                else
+                    currentAnswer.Add(line);
+            }
+
+            List<TextFile.Token> tokens = new List<TextFile.Token>();
+            tokens.Add(TextFile.CreateTextToken(JoinQuestionLines(questionLines)));
+            tokens.Add(TextFile.CreateFormatToken(TextFile.Formatting.NewLine));
+            foreach (List<string> answer in answerLines)
+            {
+                tokens.Add(TextFile.CreateTextToken(JoinQuestionLines(answer)));
+                tokens.Add(TextFile.CreateFormatToken(TextFile.Formatting.NewLine));
+            }
+            return tokens;
+        }
+
+        /// <summary>
+        /// Joins source lines without adding a space after a hyphenated word,
+        /// so "hard-" and "earned" become "hard-earned".
+        /// </summary>
+        private static string JoinQuestionLines(List<string> lines)
+        {
+            StringBuilder builder = new StringBuilder();
+            foreach (string line in lines)
+            {
+                if (builder.Length == 0)
+                {
+                    builder.Append(line);
+                    continue;
+                }
+
+                if (builder[builder.Length - 1] == '-')
+                    builder.Append(line);
+                else
+                    builder.Append(' ').Append(line);
+            }
+            return builder.ToString().Trim();
+        }
+
+        private bool TryGetAnswerRange(int answer, out int first, out int last)
+        {
+            first = -1;
+            last = -1;
+            int count = questionLabel != null ? questionLabel.TextLabels.Count : 0;
+            if (count <= 0 || aIndex < 0 || bIndex <= aIndex ||
+                cIndex <= bIndex || cIndex >= count)
+                return false;
+            if (answer == 0)
+            {
+                first = aIndex;
+                last = bIndex;
+            }
+            else if (answer == 1)
+            {
+                first = bIndex;
+                last = cIndex;
+            }
+            else if (answer == 2)
+            {
+                first = cIndex;
+                last = count;
+            }
+            else
+            {
+                return false;
+            }
+            return first >= 0 && last > first;
+        }
+
+        private void SelectAnswer(int answer)
+        {
+            if (animPlaying || questionsAnswered >= questionCount)
+                return;
+            int first, last;
+            if (!TryGetAnswerRange(answer, out first, out last))
+                return;
+            // A pointer click in a scroll band can leave the parchment
+            // scrolling by itself. Taking D-pad ownership stops that drag so
+            // the selected answer stays where RevealAnswer puts it.
+            isScrolling = false;
+            scrollingDown = false;
+            selectedAnswer = answer;
+            UpdateAnswerHighlight();
+            RevealAnswer(first, last);
+        }
+
+        private void UpdateAnswerHighlight()
+        {
+            if (questionLabel == null)
+                return;
+            int first = -1;
+            int last = -1;
+            bool haveRange = selectedAnswer >= 0 &&
+                             TryGetAnswerRange(selectedAnswer, out first, out last);
+            for (int i = 0; i < questionLabel.TextLabels.Count; i++)
+                questionLabel.TextLabels[i].TextColor =
+                    haveRange && i >= first && i < last
+                        ? (Color)new Color32(140, 20, 20, 255)
+                        : Color.black;
+        }
+
+        private void RevealAnswer(int first, int last)
+        {
+            if (questionLabel == null || first < 0 || last <= first ||
+                last > questionLabel.TextLabels.Count)
+                return;
+
+            float visibleTop = topTextOffset;
+            float visibleBottom = questionScroll.Size.y - topTextOffset;
+            float answerTop = questionLabel.Position.y +
+                              questionLabel.TextLabels[first].Position.y;
+            TextLabel lastLabel = questionLabel.TextLabels[last - 1];
+            float answerBottom = questionLabel.Position.y +
+                                 lastLabel.Position.y + lastLabel.Size.y;
+
+            float dy = answerBottom > visibleBottom
+                ? visibleBottom - answerBottom
+                : 0f;
+            if (answerTop + dy < visibleTop)
+                dy = visibleTop - answerTop;
+            questionLabel.Position = new Vector2(questionLabel.Position.x,
+                                                 questionLabel.Position.y + dy);
         }
 
         /// <summary>
@@ -333,23 +610,28 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             }
 
             questionsAnswered++;
+            animPlaying = true;
+            animStartedAt = Time.realtimeSinceStartup;
+            activeAnim = null;
             switch (weightIndex)
             {
                 case 0:
                     warriorBlue += constellationBrightnessIncrement;
+                    activeAnim = warriorAnim;
                     warriorAnim.Start();
                     break;
                 case 1:
                     rogueBlue += constellationBrightnessIncrement;
+                    activeAnim = rogueAnim;
                     rogueAnim.Start();
                     break;
                 case 2:
                     mageBlue += constellationBrightnessIncrement;
+                    activeAnim = mageAnim;
                     mageAnim.Start();
                     break;
             }
 
-            animPlaying = true;
             DaggerfallUI.Instance.PlayOneShot(SoundClips.Ignite);
         }
 
@@ -402,7 +684,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             // Blank out the background
             questionLabel.Clear();
             NativePanel.BackgroundTexture = null;
-            questionScroll.BackgroundTexture = null;
+            ClearScrollFrame();
             // Prompt user to confirm class
             DaggerfallMessageBox confirmDialog = new DaggerfallMessageBox(uiManager,
                                                                           DaggerfallMessageBox.CommonMessageBoxButtons.YesNo,
@@ -434,7 +716,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             if (questionLabel.Position.y + questionLabel.Size.y > questionScroll.Size.y - topTextOffset)
             {
                 scrollFrame = (scrollFrame + 1) % scrollTextures.Count;
-                questionScroll.BackgroundTexture = scrollTextures[scrollFrame];
+                ApplyScrollFrame();
                 questionLabel.Position = new Vector2(questionLabel.Position.x, questionLabel.Position.y - 1f);
             }
         }
@@ -444,13 +726,46 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             if (questionLabel.Position.y < topTextOffset)
             {
                 scrollFrame = scrollFrame - 1 < 0 ? scrollTextures.Count - 1 : scrollFrame - 1;
-                questionScroll.BackgroundTexture = scrollTextures[scrollFrame];
+                ApplyScrollFrame();
                 questionLabel.Position = new Vector2(questionLabel.Position.x, questionLabel.Position.y + 1f);
             }
         }
 
+        private void ApplyScrollFrame()
+        {
+            if (scrollTextures == null || scrollTextures.Count == 0 ||
+                questionTopRoll == null || questionPaper == null ||
+                questionBottomRoll == null)
+                return;
+
+            Texture2D texture = scrollTextures[scrollFrame];
+            questionTopRoll.BackgroundTexture = texture;
+            questionPaper.BackgroundTexture = texture;
+            questionBottomRoll.BackgroundTexture = texture;
+        }
+
+        private void ClearScrollFrame()
+        {
+            if (questionTopRoll != null)
+                questionTopRoll.BackgroundTexture = null;
+            if (questionPaper != null)
+                questionPaper.BackgroundTexture = null;
+            if (questionBottomRoll != null)
+                questionBottomRoll.BackgroundTexture = null;
+        }
+
         private void QuestionScroll_OnMouseDown(BaseScreenComponent sender, Vector2 position)
         {
+            // Once D-pad owns a selection, any A/pointer click confirms that
+            // selection. The controller cursor can turn A into a pointer
+            // click after the right stick was moved; the scroll bands must
+            // not swallow that confirm.
+            if (selectedAnswer >= 0)
+            {
+                AnswerAndPlayAnim(selectedAnswer);
+                return;
+            }
+
             // Handle scrolling by clicking
             if (position.y < topTextOffset)
             {
@@ -466,7 +781,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             }
 
             // Handle clicking on answers
-            int labelIndex = 0;
+            int labelIndex = -1;
             for (int i = 0; i < questionLabel.TextLabels.Count; i++)
             {
                 TextLabel label = questionLabel.TextLabels[i];
@@ -480,11 +795,15 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             }
 
             // Determine which answer was picked
-            if (labelIndex >= aIndex && labelIndex < bIndex)
+            int first, last;
+            if (TryGetAnswerRange(0, out first, out last) &&
+                labelIndex >= first && labelIndex < last)
                 AnswerAndPlayAnim(0);
-            else if (labelIndex >= bIndex && labelIndex < cIndex)
+            else if (TryGetAnswerRange(1, out first, out last) &&
+                     labelIndex >= first && labelIndex < last)
                 AnswerAndPlayAnim(1);
-            else if (labelIndex >= cIndex)
+            else if (TryGetAnswerRange(2, out first, out last) &&
+                     labelIndex >= first && labelIndex < last)
                 AnswerAndPlayAnim(2);
         }
 
@@ -495,8 +814,17 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
         private void CEL_OnAnimEnd(FLCPlayer player)
         {
+            if (!animPlaying || player != activeAnim)
+                return;
+
             player.BackgroundTexture = null;
+            FinishAnswerAnimation();
+        }
+
+        private void FinishAnswerAnimation()
+        {
             animPlaying = false;
+            activeAnim = null;
             if (questionsAnswered == questionCount)
                 EndQuestions();
             else

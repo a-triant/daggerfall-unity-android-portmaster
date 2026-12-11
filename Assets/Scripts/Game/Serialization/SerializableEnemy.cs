@@ -144,6 +144,10 @@ namespace DaggerfallWorkshop.Game.Serialization
             if (data.loadID != LoadID)
                 return;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyDormancy.NotifyDungeonOrSaveChanged();
+#endif
+
             DaggerfallEntityBehaviour entityBehaviour = enemy.GetComponent<DaggerfallEntityBehaviour>();
             EnemySenses senses = enemy.GetComponent<EnemySenses>();
             EnemyMotor motor = enemy.GetComponent<EnemyMotor>();

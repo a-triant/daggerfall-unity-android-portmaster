@@ -9,8 +9,6 @@
 // Notes:
 //
 
-#define SHOW_LAYOUT_TIMES
-
 using UnityEngine;
 #if UNITY_EDITOR
 using UnityEditor;
@@ -23,6 +21,9 @@ using DaggerfallConnect;
 using DaggerfallConnect.Utility;
 using DaggerfallConnect.Arena2;
 using DaggerfallWorkshop.Utility;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop
 {
@@ -30,6 +31,7 @@ namespace DaggerfallWorkshop
     {
         bool isSet = false;
         DaggerfallUnity dfUnity;
+        DaggerfallBillboardBatch streamingNatureBillboardBatch;
 
         [SerializeField]
         private LocationSummary summary;
@@ -112,6 +114,17 @@ namespace DaggerfallWorkshop
 
         void Update()
         {
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.TerrainLocation))
+            {
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.LocationUpdate))
+            {
+#endif
             // Do nothing if not ready
             if (!ReadyCheck())
                 return;
@@ -128,6 +141,12 @@ namespace DaggerfallWorkshop
                     lastCityLightsFlag = dfUnity.WorldTime.Now.IsCityLightsOn;
                 }
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         private void ApplyTimeAndSpace()
@@ -204,12 +223,56 @@ namespace DaggerfallWorkshop
 
         public void ApplyClimateSettings()
         {
+            TryApplyClimateSettings();
+        }
+
+        /// <summary>
+        /// Applies a full location climate refresh and reports whether the
+        /// location was ready to publish all owned nature batches.
+        /// </summary>
+        public bool TryApplyClimateSettings()
+        {
+            return ApplyClimateSettingsInternal(transform, true);
+        }
+
+        /// <summary>
+        /// Applies the location's current climate to newly-added content only.
+        /// Used while an exterior location is growing so already-correct blocks
+        /// are not rebuilt after every neighboring RMB is streamed in.
+        /// </summary>
+        public void ApplyClimateSettingsForNewContent(Transform contentRoot)
+        {
+            if (contentRoot == null || contentRoot == transform || !contentRoot.IsChildOf(transform))
+            {
+                // Preserve correctness if a caller cannot prove the new-content scope.
+                ApplyClimateSettings();
+                return;
+            }
+
+            ApplyClimateSettingsInternal(contentRoot, false);
+        }
+
+        /// <summary>
+        /// Registers the nature batch owned by StreamingWorld for this location.
+        /// StreamingWorld builds locations with SetLocation(..., false), so that
+        /// batch is separate from LocationSummary.NatureBillboardBatch.
+        /// </summary>
+        public void RegisterStreamingNatureBillboardBatch(DaggerfallBillboardBatch batch)
+        {
+            if (batch != null && batch.transform != transform && !batch.transform.IsChildOf(transform))
+                throw new ArgumentException("Streaming nature batch must be a child of this location.", nameof(batch));
+
+            streamingNatureBillboardBatch = batch;
+        }
+
+        private bool ApplyClimateSettingsInternal(Transform contentRoot, bool updateSharedNatureBatch)
+        {
             // Do nothing if not ready
             if (!ReadyCheck())
-                return;
+                return false;
 
             // Process all DaggerfallMesh child components
-            DaggerfallMesh[] meshArray = GetComponentsInChildren<DaggerfallMesh>();
+            DaggerfallMesh[] meshArray = contentRoot.GetComponentsInChildren<DaggerfallMesh>();
             foreach (var dm in meshArray)
             {
                 switch (ClimateUse)
@@ -227,7 +290,7 @@ namespace DaggerfallWorkshop
             }
 
             // Process all DaggerfallGroundMesh child components
-            DaggerfallGroundPlane[] groundMeshArray = GetComponentsInChildren<DaggerfallGroundPlane>();
+            DaggerfallGroundPlane[] groundMeshArray = contentRoot.GetComponentsInChildren<DaggerfallGroundPlane>();
             foreach (var gm in groundMeshArray)
             {
                 switch (ClimateUse)
@@ -248,7 +311,7 @@ namespace DaggerfallWorkshop
             int natureArchive = GetNatureArchive();
 
             // Process all DaggerfallBillboard child components
-            Billboard[] billboardArray = GetComponentsInChildren<Billboard>();
+            Billboard[] billboardArray = contentRoot.GetComponentsInChildren<Billboard>();
             foreach (var db in billboardArray)
             {
                 if (db.Summary.FlatType == FlatTypes.Nature)
@@ -275,12 +338,26 @@ namespace DaggerfallWorkshop
                 }
             }
 
-            // Process nature billboard batch
-            if (summary.NatureBillboardBatch != null)
+            // Refresh both stock layout batches and the separately-owned
+            // StreamingWorld batch. Scoped new-content updates deliberately
+            // leave shared batches alone while neighboring RMBs are appended.
+            if (updateSharedNatureBatch)
             {
-                summary.NatureBillboardBatch.SetMaterial(natureArchive, true);
-                summary.NatureBillboardBatch.Apply();
+                if (summary.NatureBillboardBatch != null)
+                {
+                    summary.NatureBillboardBatch.SetMaterial(natureArchive, true);
+                    summary.NatureBillboardBatch.Apply();
+                }
+
+                if (streamingNatureBillboardBatch != null &&
+                    streamingNatureBillboardBatch != summary.NatureBillboardBatch)
+                {
+                    streamingNatureBillboardBatch.SetMaterial(natureArchive, true);
+                    streamingNatureBillboardBatch.Apply();
+                }
             }
+
+            return true;
         }
 
         /// <summary>
@@ -436,7 +513,16 @@ namespace DaggerfallWorkshop
                     }
 
                     string blockName = dfUnity.ContentReader.BlockFileReader.CheckName(dfUnity.ContentReader.MapFileReader.GetRmbBlockName(location, x, y));
-                    GameObject go = GameObjectHelper.CreateRMBBlockGameObject(
+                    GameObject go;
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+                    using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                        PortableRuntimeV2SourceTimings.BeginScope(
+                            PortableRuntimeV2SourceTimingBucket.TerrainLocation))
+                    {
+                        PortableRuntimeV2SourceTimings.Count(
+                            PortableRuntimeV2SourceTimingCounter.RmbBlockBuildCalls);
+#endif
+                    go = GameObjectHelper.CreateRMBBlockGameObject(
                         blockName,
                         x,
                         y,
@@ -451,6 +537,9 @@ namespace DaggerfallWorkshop
                         null, //miscBillboardBatch,
                         CurrentNatureSet,
                         CurrentSeason);
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+                    }
+#endif
                     go.transform.parent = this.transform;
                     go.transform.position = new Vector3((x * RMBLayout.RMBSide), 0, (y * RMBLayout.RMBSide));
                 }

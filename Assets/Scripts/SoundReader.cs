@@ -18,6 +18,7 @@ using DaggerfallConnect;
 using DaggerfallConnect.Utility;
 using DaggerfallConnect.Arena2;
 using DaggerfallWorkshop.Utility.AssetInjection;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop
 {
@@ -193,7 +194,7 @@ namespace DaggerfallWorkshop
             // Ensure sound reader is ready
             if (soundFile == null)
             {
-                soundFile = new SndFile(Path.Combine(dfUnity.Arena2Path, SndFile.Filename), FileUsage.UseMemory, true);
+                soundFile = new SndFile(Path.Combine(dfUnity.Arena2Path, SndFile.Filename), PortableRuntimeV2MemoryPolicy.SndUsage, true);
             }
 
             return true;

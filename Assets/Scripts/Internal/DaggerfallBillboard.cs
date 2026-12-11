@@ -19,6 +19,7 @@ using DaggerfallConnect;
 using DaggerfallWorkshop.Utility.AssetInjection;
 using DaggerfallWorkshop.Game;
 using DaggerfallWorkshop.Utility;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop
 {
@@ -46,6 +47,17 @@ namespace DaggerfallWorkshop
         int framesPerSecond = 5;     // General FPS
         bool oneShot = false;        // Plays animation once then destroys GameObject
         bool faceY = false;          // Billboard should also face camera up/down
+
+        bool exteriorStaticOrientationCandidate;
+        readonly DaggerfallBillboardOrientationCache orientationCache =
+            new DaggerfallBillboardOrientationCache();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        bool hasPreviousOrientationMetrics;
+        Camera previousMetricsCamera;
+        Quaternion previousMetricsCameraRotation;
+        Transform previousMetricsParent;
+        Matrix4x4 previousMetricsParentMatrix;
+#endif
 
         public override int FramesPerSecond
         {
@@ -83,19 +95,75 @@ namespace DaggerfallWorkshop
                     meshRenderer.enabled = false;
                 }
                 ActiveGameObjectDatabase.RegisterBillboard(gameObject);
+
+                // Lab isolation switch for the dungeon FPS work: the geometry
+                // and lights stay, every alpha billboard (fire, props) is not
+                // drawn. One run with this on separates fill-rate cost from the
+                // vertex cost of the blocks behind them.
+                if (PortableRuntimeV2LabFlags.BillboardsOff && meshRenderer)
+                    meshRenderer.enabled = false;
             }
         }
 
         void OnDisable()
         {
             restartAnims = true;
+            orientationCache.Reset();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            hasPreviousOrientationMetrics = false;
+#endif
+        }
+
+        void OnEnable()
+        {
+            orientationCache.Reset();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            hasPreviousOrientationMetrics = false;
+#endif
         }
 
         void Update()
         {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.BillboardUpdate,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Billboards))
+                return;
+#endif
+            bool candidateEligible = exteriorStaticOrientationCandidate;
+            if (candidateEligible &&
+                PortableRuntimeV2DaggerfallBillboardOptimization.Enabled &&
+                !PortableRuntimeV2DaggerfallBillboardOptimization.IsExactExteriorStaticBillboard(this))
+            {
+                // A late-added component, child, or custom visual makes the owner
+                // uncertain. Permanently fail closed for this instance.
+                exteriorStaticOrientationCandidate = false;
+                candidateEligible = false;
+                orientationCache.Reset();
+            }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2DaggerfallBillboardOptimization.RecordUpdate(candidateEligible);
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.PresentationRenderSource))
+            {
+                PortableRuntimeV2SourceTimings.Count(
+                    PortableRuntimeV2SourceTimingCounter.DaggerfallBillboardUpdateCalls);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.BillboardUpdate))
+            {
+#endif
             // Restart animation coroutine if not running
             if (restartAnims && summary.AnimatedMaterial)
             {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                PortableRuntimeV2DaggerfallBillboardOptimization.RecordAnimationStart();
+#endif
                 StartCoroutine(AnimateBillboard());
                 restartAnims = false;
             }
@@ -105,12 +173,18 @@ namespace DaggerfallWorkshop
             // In the case of hidden editor markers with child treasure objects, we don't want a 3D replacement spinning around like a billboard.
             // Treasure objects are parented to editor marker in this way as the moving action data for treasure is actually on editor marker parent.
             // Visible child of treasure objects have their own MeshRenderer and DaggerfallBillboard to apply rotations.
-            if (mainCamera && Application.isPlaying && meshRenderer.enabled)
-            {
-                float y = (FaceY) ? mainCamera.transform.forward.y : 0;
-                Vector3 viewDirection = -new Vector3(mainCamera.transform.forward.x, y, mainCamera.transform.forward.z);
-                transform.LookAt(transform.position + viewDirection);
+            //
+            // With the lab gate on, a still camera skips the re-facing entirely:
+            // the result cannot change while nothing moves, and the write per
+            // frame is what keeps Unity re-merging the dynamic batches.
+            if (PortableRuntimeV2BillboardGate.ShouldRefresh(mainCamera))
+                UpdateBillboardOrientation(Application.isPlaying);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
             }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         IEnumerator AnimateBillboard()
@@ -120,8 +194,19 @@ namespace DaggerfallWorkshop
                 float speed = FramesPerSecond;
                 if (summary.Archive == Utility.TextureReader.AnimalsTextureArchive) speed = animalFps;
                 else if (summary.Archive == Utility.TextureReader.LightsTextureArchive) speed = lightFps;
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                bool suppressAnimation = DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.BillboardAnimation,
+                    this,
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Billboards);
+                if (!suppressAnimation)
+                {
+#endif
                 if (meshFilter != null)
                 {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    PortableRuntimeV2DaggerfallBillboardOptimization.RecordAnimationTick();
+#endif
                     // Original Daggerfall textures
                     if (!summary.ImportedTextures.HasImportedTextures)
                     {
@@ -161,9 +246,92 @@ namespace DaggerfallWorkshop
                     }
                     summary.CurrentFrame++;
                 }
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                }
+#endif
 
                 yield return new WaitForSeconds(1f / speed);
             }
+        }
+
+        void UpdateBillboardOrientation(bool isPlaying)
+        {
+            if (mainCamera && isPlaying && meshRenderer.enabled)
+            {
+                bool candidateEligible = exteriorStaticOrientationCandidate;
+                bool optimizationEnabled = candidateEligible &&
+                    PortableRuntimeV2DaggerfallBillboardOptimization.Enabled;
+                Transform parent = transform.parent;
+                Matrix4x4 parentMatrix = parent ? parent.localToWorldMatrix : Matrix4x4.identity;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                Quaternion cameraRotation = mainCamera.transform.rotation;
+                bool cameraChanged = !hasPreviousOrientationMetrics ||
+                    previousMetricsCamera != mainCamera ||
+                    !previousMetricsCameraRotation.Equals(cameraRotation);
+                bool parentChanged = !hasPreviousOrientationMetrics ||
+                    previousMetricsParent != parent ||
+                    !DaggerfallBillboardOrientationCache.MatricesExactlyEqual(
+                        previousMetricsParentMatrix, parentMatrix);
+
+                PortableRuntimeV2DaggerfallBillboardOptimization.RecordOrientationPath(
+                    cameraChanged, parentChanged);
+                previousMetricsCamera = mainCamera;
+                previousMetricsCameraRotation = cameraRotation;
+                previousMetricsParent = parent;
+                previousMetricsParentMatrix = parentMatrix;
+                hasPreviousOrientationMetrics = true;
+#endif
+
+                if (optimizationEnabled &&
+                    orientationCache.IsRedundant(transform, mainCamera, FaceY, parentMatrix))
+                {
+                    // Stock LookAt writes the same world rotation each frame. Keep
+                    // Transform.hasChanged observable to other components while
+                    // avoiding a repeated LookAt calculation and rotation setter.
+                    transform.hasChanged = true;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    PortableRuntimeV2DaggerfallBillboardOptimization.RecordSkippedRedundantOrientation();
+#endif
+                    return;
+                }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                Quaternion rotationBefore = transform.rotation;
+#endif
+                float y = (FaceY) ? mainCamera.transform.forward.y : 0;
+                Vector3 viewDirection = -new Vector3(
+                    mainCamera.transform.forward.x,
+                    y,
+                    mainCamera.transform.forward.z);
+                transform.LookAt(transform.position + viewDirection);
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                PortableRuntimeV2DaggerfallBillboardOptimization.RecordOrientationCalculation(
+                    rotationBefore.Equals(transform.rotation));
+#endif
+                if (optimizationEnabled)
+                    orientationCache.Capture(transform, mainCamera, FaceY, parentMatrix);
+                else
+                    orientationCache.Reset();
+            }
+            else
+            {
+                orientationCache.Reset();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                hasPreviousOrientationMetrics = false;
+#endif
+            }
+        }
+
+        /// <summary>
+        /// Marks a native exterior RMB flat as a candidate after its construction
+        /// path has finished attaching stock gameplay components.
+        /// </summary>
+        internal void MarkExteriorStaticOrientationCandidate()
+        {
+            orientationCache.Reset();
+            exteriorStaticOrientationCandidate =
+                PortableRuntimeV2DaggerfallBillboardOptimization.IsExactExteriorStaticBillboard(this);
         }
 
         /// <summary>
@@ -245,6 +413,8 @@ namespace DaggerfallWorkshop
             DaggerfallUnity dfUnity = DaggerfallUnity.Instance;
             if (!dfUnity.IsReady)
                 return null;
+
+            orientationCache.Reset();
 
             // Get references
             meshRenderer = GetComponent<MeshRenderer>();
@@ -365,6 +535,8 @@ namespace DaggerfallWorkshop
             DaggerfallUnity dfUnity = DaggerfallUnity.Instance;
             if (!dfUnity.IsReady)
                 return null;
+
+            orientationCache.Reset();
 
             // Get references
             meshRenderer = GetComponent<MeshRenderer>();

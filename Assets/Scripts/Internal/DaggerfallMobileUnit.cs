@@ -24,6 +24,9 @@ using DaggerfallWorkshop.Utility;
 using DaggerfallWorkshop.Utility.AssetInjection;
 using DaggerfallWorkshop.Game.Utility;
 using DaggerfallWorkshop.Game;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop
 {
@@ -80,13 +83,27 @@ namespace DaggerfallWorkshop
         public override bool DoMeleeDamage
         {
             get { return doMeleeDamage; }
-            set { doMeleeDamage = value; }
+            set
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (value && !doMeleeDamage)
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyDormancy.Wake(this);
+#endif
+                doMeleeDamage = value;
+            }
         }
 
         public override bool ShootArrow
         {
             get { return shootArrow; }
-            set { shootArrow = value; }
+            set
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (value && !shootArrow)
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyDormancy.Wake(this);
+#endif
+                shootArrow = value;
+            }
         }
 
         public override bool FreezeAnims
@@ -138,10 +155,40 @@ namespace DaggerfallWorkshop
         void OnDisable()
         {
             restartAnims = true;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyDormancy.Wake(this);
+#endif
+        }
+
+        private bool IsRendererCurrentlyVisible()
+        {
+            if (meshRenderer == null)
+                meshRenderer = GetComponent<MeshRenderer>();
+            return meshRenderer != null && meshRenderer.isVisible;
         }
 
         void Update()
         {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.MobileUnitUpdate,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Enemies))
+                return;
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.PresentationRenderSource))
+            {
+                PortableRuntimeV2SourceTimings.Count(
+                    PortableRuntimeV2SourceTimingCounter.DaggerfallMobileUnitUpdateCalls);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.MobilePersonUpdate))
+            {
+#endif
             // Restart animation coroutine if not running
             if (restartAnims)
             {
@@ -149,8 +196,11 @@ namespace DaggerfallWorkshop
                 restartAnims = false;
             }
 
-            // Rotate to face camera in game
-            if (mainCamera && Application.isPlaying)
+            // Rotate to face camera in game. The first frame always runs so the
+            // orientation index becomes valid; afterwards invisible enemies
+            // skip this purely visual work until they render again.
+            if (mainCamera && Application.isPlaying &&
+                (lastOrientation < 0 || IsRendererCurrentlyVisible()))
             {
                 // Rotate billboard based on camera facing
                 cameraPosition = mainCamera.transform.position;
@@ -160,6 +210,12 @@ namespace DaggerfallWorkshop
                 // Orient enemy based on camera position
                 UpdateOrientation();
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         protected void LogMobileError(string  message)
@@ -523,10 +579,29 @@ namespace DaggerfallWorkshop
             float fps = 10;
             while (true)
             {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.MobileUnitAnimation,
+                    this,
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Enemies))
+                {
+                    yield return new WaitForSeconds(1f / fps);
+                    continue;
+                }
+#endif
                 if (!freezeAnims && summary.IsSetup && summary.StateAnims != null && summary.StateAnims.Length > 0)
                 {
+                    // A missing orientation index would index the anim tables
+                    // with -1; wait one tick for Update() to establish it.
+                    if (lastOrientation < 0)
+                    {
+                        yield return new WaitForSeconds(0.1f);
+                        continue;
+                    }
+
                     // Update enemy and fps
-                    OrientEnemy(lastOrientation);
+                    if (IsRendererCurrentlyVisible())
+                        OrientEnemy(lastOrientation);
                     fps = summary.StateAnims[lastOrientation].FramePerSecond / FrameSpeedDivisor;
 
                     // Enforce a lower limit on animation speed when using a custom FrameSpeedDivisor

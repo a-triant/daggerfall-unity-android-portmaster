@@ -23,6 +23,7 @@ using DaggerfallConnect.Utility;
 using DaggerfallConnect.Arena2;
 using DaggerfallWorkshop.Utility;
 using DaggerfallWorkshop.Utility.AssetInjection;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop
 {
@@ -93,6 +94,9 @@ namespace DaggerfallWorkshop
 
         // Constants
         public const int FireWallsArchive = 356;
+        // Monotonic cook diagnostics: material cache hits and creations.
+        public static long MaterialCacheHits;
+        public static long MaterialCacheMisses;
 
         // General settings
         public bool AtlasTextures = true;
@@ -124,6 +128,7 @@ namespace DaggerfallWorkshop
         public const int AtlasKeyGroup = 512;
         public const int TileMapKeyGroup = 1024;
         public const int CustomBillboardKeyGroup = 1536;
+        private const int RK3326TileMapAlbedoKeyGroup = 2048;
         //public const int UnusedKeyGroup2 = 2048;
         //public const int UnusedKeyGroup3 = 2560;
         //public const int UnusedKeyGroup4 = 3584;
@@ -237,7 +242,9 @@ namespace DaggerfallWorkshop
         /// <returns>Material using Daggerfall/Default shader.</returns>
         public static Material CreateDefaultMaterial()
         {
-            Shader shader = Shader.Find(_DaggerfallDefaultShaderName);
+            Shader shader = PortableRuntimeV2RK3326Profile.GetStaticShader();
+            if (shader == null)
+                shader = Shader.Find(_DaggerfallDefaultShaderName);
             Material material = new Material(shader);
             //material.EnableKeyword("_COLORBOOST");
 
@@ -250,7 +257,19 @@ namespace DaggerfallWorkshop
         /// <returns>Material using Daggerfall/Billboard shader.</returns>
         public static Material CreateBillboardMaterial()
         {
-            Shader shader = Shader.Find(_DaggerfallBillboardShaderName);
+            Shader shader = PortableRuntimeV2RK3326Profile.GetBillboardShader();
+            if (shader == null)
+                shader = Shader.Find(_DaggerfallBillboardShaderName);
+            Material material = new Material(shader);
+
+            return material;
+        }
+
+        public static Material CreateBillboardMaterial(int archive)
+        {
+            Shader shader = PortableRuntimeV2RK3326Profile.GetBillboardShader(archive);
+            if (shader == null)
+                shader = Shader.Find(_DaggerfallBillboardShaderName);
             Material material = new Material(shader);
 
             return material;
@@ -387,11 +406,13 @@ namespace DaggerfallWorkshop
             int key = MakeTextureKey((short)archive, (byte)record, (byte)frame);
             if (materialDict.ContainsKey(key))
             {
+                MaterialCacheHits++;
                 CachedMaterial cm = GetMaterialFromCache(key);
                 rectOut = cm.singleRect;
                 return cm.material;
             }
 
+            MaterialCacheMisses++;
             Material material;
             GetTextureResults results;
 
@@ -409,7 +430,10 @@ namespace DaggerfallWorkshop
                 GetTextureSettings settings = TextureReader.CreateTextureSettings(archive, record, frame, alphaIndex, borderSize, dilate);
                 settings.autoEmissionForWindows = true;
                 settings.sharpen = Sharpen;
-                if (GenerateNormals)
+                bool useRK3326MaterialShader = isBillboard
+                    ? PortableRuntimeV2RK3326Profile.GetBillboardShader(archive) != null
+                    : PortableRuntimeV2RK3326Profile.GetStaticShader() != null;
+                if (GenerateNormals && !useRK3326MaterialShader)
                 {
                     settings.createNormalMap = true;
                     settings.normalStrength = NormalTextureStrength;
@@ -423,11 +447,11 @@ namespace DaggerfallWorkshop
                 }
 
                 // Get texture
-                results = textureReader.GetTexture2D(settings, AlphaTextureFormat, TextureImport.AllLocations);
+                results = textureReader.GetTexture2D(settings, PortableRuntimeV2TextureMemoryPolicy.EffectiveAlphaFormat(AlphaTextureFormat), TextureImport.AllLocations);
 
                 // Create material
                 if (isBillboard)
-                    material = CreateBillboardMaterial();
+                    material = CreateBillboardMaterial(archive);
                 else
                     material = CreateDefaultMaterial();
 
@@ -438,7 +462,8 @@ namespace DaggerfallWorkshop
 
                 // Setup normal map
                 bool importedNormals = TextureReplacement.TextureExistsAmongLooseFiles(settings.archive, settings.record, settings.frame, TextureMap.Normal);
-                if ((GenerateNormals || importedNormals) && results.normalMap != null)
+                if (!useRK3326MaterialShader &&
+                    (GenerateNormals || importedNormals) && results.normalMap != null)
                 {
                     results.normalMap.filterMode = MainFilterMode;
                     material.SetTexture(Uniforms.BumpMap, results.normalMap);
@@ -496,6 +521,7 @@ namespace DaggerfallWorkshop
             {
                 key = key,
                 keyGroup = 0,
+                timeStamp = Time.realtimeSinceStartup,
                 albedoMap = results.albedoMap,
                 normalMap = results.normalMap,
                 emissionMap = results.emissionMap,
@@ -571,14 +597,20 @@ namespace DaggerfallWorkshop
             // Create material
             Material material;
             if (isBillboard)
-                material = CreateBillboardMaterial();
+                material = CreateBillboardMaterial(archive);
             else
                 material = CreateDefaultMaterial();
 
             // Create settings
             GetTextureSettings settings = TextureReader.CreateTextureSettings(archive, 0, 0, alphaIndex, border, dilate);
-            settings.createNormalMap = GenerateNormals;
-            settings.autoEmission = true;
+            bool useRK3326BillboardShader = isBillboard &&
+                PortableRuntimeV2RK3326Profile.GetBillboardBatchShader(archive) != null;
+            bool useRK3326StaticShader = !isBillboard && material.shader != null &&
+                material.shader.name == PortableRuntimeV2RK3326Profile.StaticShaderName;
+            bool useRK3326MaterialShader = useRK3326BillboardShader || useRK3326StaticShader;
+            settings.createNormalMap = GenerateNormals && !useRK3326MaterialShader;
+            settings.autoEmission = !useRK3326BillboardShader ||
+                archive == TextureReader.LightsTextureArchive;
             settings.atlasShrinkUVs = shrinkUVs;
             settings.atlasPadding = padding;
             settings.atlasMaxSize = maxAtlasSize;
@@ -586,13 +618,15 @@ namespace DaggerfallWorkshop
 
             // Setup material
             material.name = string.Format("TEXTURE.{0:000} [Atlas]", archive);
-            GetTextureResults results = textureReader.GetTexture2DAtlas(settings, AlphaTextureFormat);
+            GetTextureResults results = textureReader.GetTexture2DAtlas(settings, PortableRuntimeV2AtlasFormatPolicy.EffectiveAlphaFormat(AlphaTextureFormat));
 
             material.mainTexture = results.albedoMap;
             material.mainTexture.filterMode = MainFilterMode;
+            if (string.IsNullOrEmpty(results.albedoMap.name))
+                results.albedoMap.name = material.name;
 
             // Setup normal map
-            if (GenerateNormals && results.normalMap != null)
+            if (GenerateNormals && !useRK3326MaterialShader && results.normalMap != null)
             {
                 results.normalMap.filterMode = MainFilterMode;
                 material.SetTexture(Uniforms.BumpMap, results.normalMap);
@@ -620,6 +654,7 @@ namespace DaggerfallWorkshop
             CachedMaterial newcm = new CachedMaterial();
             newcm.key = key;
             newcm.keyGroup = AtlasKeyGroup;
+            newcm.timeStamp = Time.realtimeSinceStartup;
             newcm.atlasRects = rectsOut;
             newcm.atlasIndices = indicesOut;
             newcm.material = material;
@@ -694,14 +729,18 @@ namespace DaggerfallWorkshop
         /// </summary>
         /// <param name="archive">Archive index.</param>
         /// <returns>Material or null.</returns>
-        public Material GetTerrainTextureArrayMaterial(int archive)
+        public Material GetTerrainTextureArrayMaterial(int archive, bool albedoOnly = false)
         {
             // Ready check
             if (!IsReady)
                 return null;
 
+            if (albedoOnly && PortableRuntimeV2RK3326Profile.GetTerrainShader() == null)
+                albedoOnly = false;
+
             // Return from cache if present
-            int key = MakeTextureKey((short)archive, (byte)0, (byte)0, TileMapKeyGroup);
+            int keyGroup = albedoOnly ? RK3326TileMapAlbedoKeyGroup : TileMapKeyGroup;
+            int key = MakeTextureKey((short)archive, (byte)0, (byte)0, keyGroup);
             if (materialDict.ContainsKey(key))
             {
                 CachedMaterial cm = GetMaterialFromCache(key);
@@ -719,14 +758,16 @@ namespace DaggerfallWorkshop
 
             // Generate texture array
             Texture2DArray textureArrayTerrainTiles = textureReader.GetTerrainTextureArray(archive, TextureMap.Albedo);
-            Texture2DArray textureArrayTerrainTilesNormalMap = textureReader.GetTerrainTextureArray(archive, TextureMap.Normal);
-            Texture2DArray textureArrayTerrainTilesParallaxMap = textureReader.GetTerrainTextureArray(archive, TextureMap.Height);
-            Texture2DArray textureArrayTerrainTilesMetallicGloss = textureReader.GetTerrainTextureArray(archive, TextureMap.MetallicGloss);
+            Texture2DArray textureArrayTerrainTilesNormalMap = albedoOnly ? null : textureReader.GetTerrainTextureArray(archive, TextureMap.Normal);
+            Texture2DArray textureArrayTerrainTilesParallaxMap = albedoOnly ? null : textureReader.GetTerrainTextureArray(archive, TextureMap.Height);
+            Texture2DArray textureArrayTerrainTilesMetallicGloss = albedoOnly ? null : textureReader.GetTerrainTextureArray(archive, TextureMap.MetallicGloss);
             textureArrayTerrainTiles.filterMode = MainFilterMode;
 
-            Shader shader = Shader.Find(_DaggerfallTilemapTextureArrayShaderName);
+            Shader shader = albedoOnly
+                ? PortableRuntimeV2RK3326Profile.GetTerrainShader()
+                : Shader.Find(_DaggerfallTilemapTextureArrayShaderName);
             Material material = new Material(shader);
-            material.name = string.Format("TEXTURE.{0:000} [TilemapTextureArray]", archive);
+            material.name = string.Format("TEXTURE.{0:000} [TilemapTextureArray{1}]", archive, albedoOnly ? " RK3326 Albedo" : string.Empty);
 
             material.SetTexture(TileTexArrUniforms.TileTexArr, textureArrayTerrainTiles);
             if (textureArrayTerrainTilesNormalMap != null)
@@ -933,6 +974,48 @@ namespace DaggerfallWorkshop
                 case WindowStyle.Disabled:
                     material.SetColor(Uniforms.EmissionColor, Color.black);
                     break;
+            }
+        }
+
+        internal int CachedMaterialCount { get { return materialDict.Count; } }
+
+        internal int CachedAtlasMaterialCount
+        {
+            get
+            {
+                int count = 0;
+                foreach (CachedMaterial cached in materialDict.Values)
+                    if (cached.keyGroup == AtlasKeyGroup)
+                        count++;
+                return count;
+            }
+        }
+
+        /// <summary>
+        /// Bounded estimate of the graphics bytes held by cached atlas
+        /// textures. Diagnostic only: it reads the textures the materials
+        /// already use and changes nothing.
+        /// </summary>
+        public long EstimatedAtlasTextureBytes
+        {
+            get
+            {
+                long bytes = 0;
+                foreach (CachedMaterial cached in materialDict.Values)
+                {
+                    if (cached.keyGroup != AtlasKeyGroup)
+                        continue;
+                    Material atlasMaterial = cached.material;
+                    if (atlasMaterial == null)
+                    {
+                        bytes += PortableRuntimeV2TextureByteEstimator.Estimate(cached.albedoMap);
+                        continue;
+                    }
+                    bytes += PortableRuntimeV2TextureByteEstimator.Estimate(atlasMaterial.mainTexture);
+                    bytes += PortableRuntimeV2TextureByteEstimator.Estimate(atlasMaterial.GetTexture(Uniforms.BumpMap));
+                    bytes += PortableRuntimeV2TextureByteEstimator.Estimate(atlasMaterial.GetTexture(Uniforms.EmissionMap));
+                }
+                return bytes;
             }
         }
 

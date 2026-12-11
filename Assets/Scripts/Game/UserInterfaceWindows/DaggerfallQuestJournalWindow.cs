@@ -17,11 +17,12 @@ using DaggerfallConnect.Arena2;
 using DaggerfallWorkshop.Game.UserInterface;
 using DaggerfallWorkshop.Game.Questing;
 using DaggerfallWorkshop.Game.Player;
+using DaggerfallWorkshop.PortableRuntimeV2;
 using DaggerfallWorkshop.Utility;
 
 namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 {
-    public class DaggerfallQuestJournalWindow : DaggerfallPopupWindow
+    public class DaggerfallQuestJournalWindow : DaggerfallPopupWindow, IStickScrollable
     {
         #region Fields
 
@@ -34,6 +35,13 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         public const int maxLinesQuests = 20;
         public const int maxLinesSmall = 28;
         const float textScaleSmall = 0.8f;
+
+        // Device text factor for the journal. The log paginates by line count
+        // while the label height is fixed at 138, so the caps have to shrink in
+        // step with the scale, otherwise bigger text runs past the panel.
+        static float LogScale { get { return PortableRuntimeV2TextScale.FactorFor("LOG"); } }
+        static int LinesActiveQuests { get { return Mathf.Max(1, (int)(maxLinesQuests / LogScale)); } }
+        static int LinesSmall { get { return Mathf.Max(1, (int)(maxLinesSmall / LogScale)); } }
 
         protected int lastMessageIndex = NULLINT;
         protected int currentMessageIndex = 0;
@@ -292,6 +300,28 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         {
             if (currentMessageIndex + 1 < messageCount)
                 currentMessageIndex += 1;
+        }
+
+        /// <summary>
+        /// Right-stick paging for the journal. Same step the mouse wheel and
+        /// the arrows take: one entry per click, negated because a stick pushed
+        /// up means "back". Returns false at the ends so the driver can stop
+        /// repeating.
+        /// </summary>
+        public bool StickScroll(int steps)
+        {
+            if (steps == 0)
+                return false;
+
+            int before = currentMessageIndex;
+            int next = currentMessageIndex + (steps > 0 ? -1 : 1);
+            if (next < 0)
+                next = 0;
+            if (next > Mathf.Max(0, messageCount - 1))
+                next = Mathf.Max(0, messageCount - 1);
+
+            currentMessageIndex = next;
+            return currentMessageIndex != before;
         }
 
         protected virtual void TitlePanel_OnMouseClick(BaseScreenComponent sender, Vector2 position)
@@ -566,7 +596,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         protected virtual void SetTextActiveQuests()
         {
             messageCount = questMessages.Count;
-            questLogLabel.TextScale = 1;
+            questLogLabel.TextScale = LogScale;
             titleLabel.Text = TextManager.Instance.GetLocalizedText("activeQuests");
             titleLabel.ToolTipText = TextManager.Instance.GetLocalizedText("activeQuestsInfo");
 
@@ -576,14 +606,14 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
             for (int i = currentMessageIndex; i < questMessages.Count; i++)
             {
-                if (totalLineCount >= maxLinesQuests)
+                if (totalLineCount >= LinesActiveQuests)
                     break;
 
                 var tokens = questMessages[i].GetTextTokens();
 
                 for (int j = 0; j < tokens.Length; j++)
                 {
-                    if (totalLineCount >= maxLinesQuests)
+                    if (totalLineCount >= LinesActiveQuests)
                         break;
 
                     var token = tokens[j];
@@ -610,30 +640,30 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         {
             List<TextFile.Token[]> finishedQuests = GameManager.Instance.PlayerEntity.Notebook.GetFinishedQuests();
             messageCount = finishedQuests.Count;
-            questLogLabel.TextScale = 1;
+            questLogLabel.TextScale = LogScale;
             titleLabel.Text = TextManager.Instance.GetLocalizedText("finishedQuests");
             titleLabel.ToolTipText = TextManager.Instance.GetLocalizedText("finishedQuestsInfo");
-            SetTextWithListEntries(finishedQuests, maxLinesQuests);
+            SetTextWithListEntries(finishedQuests, LinesActiveQuests);
         }
 
         protected virtual void SetTextNotebook()
         {
             List<TextFile.Token[]> notes = GameManager.Instance.PlayerEntity.Notebook.GetNotes();
             messageCount = notes.Count;
-            questLogLabel.TextScale = textScaleSmall;
+            questLogLabel.TextScale = textScaleSmall * LogScale;
             titleLabel.Text = TextManager.Instance.GetLocalizedText("notebook");
             titleLabel.ToolTipText = TextManager.Instance.GetLocalizedText("notebookInfo");
-            SetTextWithListEntries(notes, maxLinesSmall);
+            SetTextWithListEntries(notes, LinesSmall);
         }
 
         protected virtual void SetTextMessages()
         {
             List<TextFile.Token[]> messages = GameManager.Instance.PlayerEntity.Notebook.GetMessages();
             messageCount = messages.Count;
-            questLogLabel.TextScale = textScaleSmall;
+            questLogLabel.TextScale = textScaleSmall * LogScale;
             titleLabel.Text = TextManager.Instance.GetLocalizedText("messages");
             titleLabel.ToolTipText = TextManager.Instance.GetLocalizedText("messagesInfo");
-            SetTextWithListEntries(messages, maxLinesSmall);
+            SetTextWithListEntries(messages, LinesSmall);
         }
 
         protected virtual void SetTextWithListEntries(List<TextFile.Token[]> entries, int maxLines)

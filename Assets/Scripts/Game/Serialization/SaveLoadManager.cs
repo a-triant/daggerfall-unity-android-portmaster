@@ -43,6 +43,13 @@ namespace DaggerfallWorkshop.Game.Serialization
         const string quickSaveName = "QuickSave";
         const string autoSaveName = "AutoSave";
         const string saveInfoFilename = "SaveInfo.txt";
+        // A save is committed as a set: every file is written as <name>.new,
+        // then the live files are renamed to <name>.bak before the new ones take
+        // their place. A leftover .bak means the commit was interrupted, so the
+        // whole set is rolled back on the next start instead of loading a mix of
+        // two saves.
+        const string pendingSaveSuffix = ".new";
+        const string backupSaveSuffix = ".bak";
         const string saveDataFilename = "SaveData.txt";
         const string factionDataFilename = "FactionData.txt";
         const string containerDataFilename = "ContainerData.txt";
@@ -71,6 +78,23 @@ namespace DaggerfallWorkshop.Game.Serialization
 
         string saveDataJsonCache;
         SaveData_v1 saveDataCache;
+
+#if PORTABLE_RUNTIME_V2_DEVICE_PAUSE_DIAGNOSTIC
+        string deviceDiagnosticPendingSaveName = string.Empty;
+        string deviceDiagnosticPendingCharacterName = string.Empty;
+        string deviceDiagnosticLastSuccessfulSaveName = string.Empty;
+        string deviceDiagnosticLastSuccessfulCharacterName = string.Empty;
+
+        public string DeviceDiagnosticLastSuccessfulSaveName
+        {
+            get { return deviceDiagnosticLastSuccessfulSaveName; }
+        }
+
+        public string DeviceDiagnosticLastSuccessfulCharacterName
+        {
+            get { return deviceDiagnosticLastSuccessfulCharacterName; }
+        }
+#endif
 
         #endregion
 
@@ -199,6 +223,7 @@ namespace DaggerfallWorkshop.Game.Serialization
         /// </summary>
         public void EnumerateSaves()
         {
+            RecoverInterruptedSaveTransactions();
             enumeratedSaveFolders = EnumerateSaveFolders();
             enumeratedSaveInfo = EnumerateSaveInfo(enumeratedSaveFolders);
             enumeratedCharacterSaves = EnumerateCharacterSaves(enumeratedSaveInfo);
@@ -342,6 +367,10 @@ namespace DaggerfallWorkshop.Game.Serialization
                     File.Delete(Path.Combine(path, GetModDataFilename(mod)));
             }
 
+            // A save transaction can leave pending or backup files behind; they
+            // belong to this save only, so they go with it.
+            DeleteTransactionLeftovers(path);
+
             // Check if folder is empty
             if (!Directory.GetFileSystemEntries(path, "*", SearchOption.AllDirectories).Any())
             {
@@ -413,9 +442,18 @@ namespace DaggerfallWorkshop.Game.Serialization
             else
                 path = GetSaveFolder(key);
 
+#if PORTABLE_RUNTIME_V2_DEVICE_PAUSE_DIAGNOSTIC
+            SaveInfo_v1 diagnosticSaveInfo = GetSaveInfo(key);
+            deviceDiagnosticPendingSaveName = diagnosticSaveInfo.saveName ?? string.Empty;
+            deviceDiagnosticPendingCharacterName = diagnosticSaveInfo.characterName ?? string.Empty;
+#endif
+
             // Load game
             loadInProgress = true;
             GameManager.Instance.PauseGame(false);
+            // Cover from the first frame of the load: the file reads and the scene
+            // clear happen before the coroutine's first body instruction.
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadScreen.Show();
             StartCoroutine(LoadGame(path));
 
             // Notify
@@ -532,6 +570,7 @@ namespace DaggerfallWorkshop.Game.Serialization
                 string saveInfoJson = Serialize(saveInfo.GetType(), saveInfo);
                 string path = GetSaveFolder(key);
                 WriteSaveFile(Path.Combine(path, saveInfoFilename), saveInfoJson);
+                CommitSaveTransaction(path);
             }
         }
 
@@ -647,6 +686,84 @@ namespace DaggerfallWorkshop.Game.Serialization
             return deserialized;
         }
 
+        #region Load blackout
+
+        // A save load blocks the main thread for seconds while the world is half
+        // built.  Presenting those frames is what reads as "the picture appeared
+        // and froze", so a full-screen IMGUI cover is shown for the whole load and
+        // removed right before OnLoad is raised.  A camera mask was tried first and
+        // did not hide the world at all.
+        private static void BeginLoadBlackout()
+        {
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadScreen.Show();
+        }
+
+        private static void EndLoadBlackout()
+        {
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadScreen.Hide();
+        }
+
+        #endregion
+
+        #region Deferred conversation restore
+
+        // Measured on the R36S: the fullSerializer parse of the conversation file
+        // alone costs ~2.8 s of the blocking save load, more than the whole
+        // interior build.  Parsing runs on a worker thread while the rest of the
+        // load continues; applying it to TalkManager happens on the main thread
+        // as soon as the load is done, and always before the player can talk.
+        private static volatile bool conversationParseDone = true;
+        private static TalkManager.SaveDataConversation conversationParsedData;
+
+        private static void StartConversationParse(string json)
+        {
+            conversationParsedData = null;
+            conversationParseDone = string.IsNullOrEmpty(json);
+            if (conversationParseDone)
+                return;
+
+            System.Threading.Thread thread = new System.Threading.Thread(delegate()
+            {
+                fsData parsed = null;
+                object restored = null;
+                try
+                {
+                    parsed = fsJsonParser.Parse(json);
+                    if (parsed != null)
+                    {
+                        // A private serializer: the shared one is not thread-safe.
+                        fsSerializer serializer = new fsSerializer();
+                        serializer.TryDeserialize(parsed,
+                            typeof(TalkManager.SaveDataConversation), ref restored)
+                            .AssertSuccessWithoutWarnings();
+                    }
+                }
+                catch (Exception)
+                {
+                    restored = null;
+                }
+                conversationParsedData = restored as TalkManager.SaveDataConversation;
+                conversationParseDone = true;
+            });
+            // Only spare cycles: on the four-core R36S a normal-priority worker
+            // starved the main thread and made an interior build 7x slower.
+            thread.Priority = System.Threading.ThreadPriority.BelowNormal;
+            thread.IsBackground = true;
+            thread.Start();
+        }
+
+        private IEnumerator ApplyDeferredConversation()
+        {
+            while (!conversationParseDone)
+                yield return null;
+
+            GameManager.Instance.TalkManager.RestoreConversationData(
+                conversationParsedData);
+            conversationParsedData = null;
+        }
+
+        #endregion
+
         #endregion
 
         #region Private Methods
@@ -717,7 +834,202 @@ namespace DaggerfallWorkshop.Game.Serialization
 
         void WriteSaveFile(string path, string json)
         {
-            File.WriteAllText(path, json);
+            // Atomic per file: a crash or a full SD card must never leave a
+            // truncated SaveData/QuestData behind, because the loader reads these
+            // with assertSuccess and a truncated file wedges the session. The
+            // live file is only replaced by CommitSaveTransaction.
+            string temporary = path + pendingSaveSuffix;
+            File.WriteAllText(temporary, json);
+        }
+
+        void WriteSaveBytes(string path, byte[] data)
+        {
+            string temporary = path + pendingSaveSuffix;
+            File.WriteAllBytes(temporary, data);
+        }
+
+        /// <summary>
+        /// Swaps the .new files of one save folder into place. The live files of
+        /// that folder are renamed aside first, so a crash at any point leaves
+        /// either the previous set or the new one once recovery has run.
+        /// </summary>
+        void CommitSaveTransaction(string folder)
+        {
+            string[] pending = Directory.GetFiles(folder, "*" + pendingSaveSuffix,
+                SearchOption.TopDirectoryOnly);
+            if (pending.Length == 0)
+                return;
+
+            // Pass 1: rename every live file that is about to be replaced.
+            for (int i = 0; i < pending.Length; i++)
+            {
+                string live = pending[i].Substring(0,
+                    pending[i].Length - pendingSaveSuffix.Length);
+                string backup = live + backupSaveSuffix;
+                try
+                {
+                    if (File.Exists(backup))
+                        File.Delete(backup);
+                    if (File.Exists(live))
+                        File.Move(live, backup);
+                }
+                catch (Exception ex)
+                {
+                    DaggerfallUnity.LogMessage("Save commit: cannot set aside " +
+                        Path.GetFileName(live) + ": " + ex.Message, true);
+                }
+            }
+
+            // Pass 2: move the new set in.
+            for (int i = 0; i < pending.Length; i++)
+            {
+                string live = pending[i].Substring(0,
+                    pending[i].Length - pendingSaveSuffix.Length);
+                try
+                {
+                    File.Move(pending[i], live);
+                }
+                catch (Exception ex)
+                {
+                    DaggerfallUnity.LogMessage("Save commit: cannot install " +
+                        Path.GetFileName(live) + ": " + ex.Message, true);
+                }
+            }
+
+            // Pass 3: the set is complete, so the previous one is no longer needed.
+            // If any pending file survived pass 2 the commit is incomplete, so the
+            // backups stay and the next start rolls the whole set back.
+            string[] stillPending = Directory.GetFiles(folder, "*" + pendingSaveSuffix,
+                SearchOption.TopDirectoryOnly);
+            if (stillPending.Length > 0)
+            {
+                DaggerfallUnity.LogMessage("Save commit: incomplete set kept in " +
+                    Path.GetFileName(folder) + "; backups retained for rollback", true);
+                return;
+            }
+
+            string[] backups = Directory.GetFiles(folder, "*" + backupSaveSuffix,
+                SearchOption.TopDirectoryOnly);
+            for (int i = 0; i < backups.Length; i++)
+            {
+                try { File.Delete(backups[i]); }
+                catch (Exception) { }
+            }
+        }
+
+        /// <summary>
+        /// Drops the pending files of a save that could not be completed, so the
+        /// next commit does not pick up a half-written set.
+        /// </summary>
+        void DiscardPendingSaveFiles(string folder)        {
+            string[] pending;
+            try
+            {
+                pending = Directory.GetFiles(folder, "*" + pendingSaveSuffix,
+                    SearchOption.TopDirectoryOnly);
+            }
+            catch (Exception) { return; }
+
+            for (int i = 0; i < pending.Length; i++)
+            {
+                try { File.Delete(pending[i]); }
+                catch (Exception) { }
+            }
+        }
+
+        /// <summary>
+        /// Removes every pending and backup file of a save folder. Used only when
+        /// the folder itself is going away.
+        /// </summary>
+        void DeleteTransactionLeftovers(string folder)
+        {
+            string[] leftovers;
+            try
+            {
+                leftovers = Directory.GetFiles(folder, "*" + pendingSaveSuffix,
+                    SearchOption.TopDirectoryOnly);
+                string[] backups = Directory.GetFiles(folder, "*" + backupSaveSuffix,
+                    SearchOption.TopDirectoryOnly);
+                string[] both = new string[leftovers.Length + backups.Length];
+                leftovers.CopyTo(both, 0);
+                backups.CopyTo(both, leftovers.Length);
+                leftovers = both;
+            }
+            catch (Exception) { return; }
+
+            for (int i = 0; i < leftovers.Length; i++)
+            {
+                try { File.Delete(leftovers[i]); }
+                catch (Exception) { }
+            }
+        }
+
+        /// <summary>
+        /// Settles a save transaction that a crash interrupted. A leftover .bak
+        /// proves the commit did not finish, so every backup is restored and the
+        /// pending files are discarded; without one, the pending files are just
+        /// an abandoned write of the next save.
+        /// </summary>
+        void RecoverInterruptedSaveTransactions()
+        {
+            string[] folders;
+            try
+            {
+                folders = Directory.GetDirectories(UnitySavePath, savePrefix + "*",
+                    SearchOption.TopDirectoryOnly);
+            }
+            catch (Exception ex)
+            {
+                DaggerfallUnity.LogMessage("Save recovery: cannot list saves: " + ex.Message, true);
+                return;
+            }
+
+            for (int i = 0; i < folders.Length; i++)
+            {
+                string folder = folders[i];
+                string[] backups;
+                try
+                {
+                    backups = Directory.GetFiles(folder, "*" + backupSaveSuffix,
+                        SearchOption.TopDirectoryOnly);
+                }
+                catch (Exception) { continue; }
+
+                if (backups.Length > 0)
+                {
+                    for (int j = 0; j < backups.Length; j++)
+                    {
+                        string live = backups[j].Substring(0,
+                            backups[j].Length - backupSaveSuffix.Length);
+                        try
+                        {
+                            if (File.Exists(live))
+                                File.Delete(live);
+                            File.Move(backups[j], live);
+                        }
+                        catch (Exception ex)
+                        {
+                            DaggerfallUnity.LogMessage("Save recovery: cannot restore " +
+                                Path.GetFileName(live) + ": " + ex.Message, true);
+                        }
+                    }
+                    DaggerfallUnity.LogMessage("Save recovery: rolled back an interrupted " +
+                        "save in " + Path.GetFileName(folder), true);
+                }
+
+                string[] pending;
+                try
+                {
+                    pending = Directory.GetFiles(folder, "*" + pendingSaveSuffix,
+                        SearchOption.TopDirectoryOnly);
+                }
+                catch (Exception) { continue; }
+                for (int j = 0; j < pending.Length; j++)
+                {
+                    try { File.Delete(pending[j]); }
+                    catch (Exception) { }
+                }
+            }
         }
 
         void HandleSaveUnauthorizedAccess(UnauthorizedAccessException ex)
@@ -1189,12 +1501,12 @@ namespace DaggerfallWorkshop.Game.Serialization
             }
             catch (UnauthorizedAccessException ex)
             {
+                DiscardPendingSaveFiles(path);
                 HandleSaveUnauthorizedAccess(ex);
                 yield break;
             }
 
             // Save data to files
-            WriteSaveFile(Path.Combine(path, saveInfoFilename), saveInfoJson);
             WriteSaveFile(Path.Combine(path, factionDataFilename), factionDataJson);
             WriteSaveFile(Path.Combine(path, questDataFilename), questDataJson);
             WriteSaveFile(Path.Combine(path, discoveryDataFilename), discoveryDataJson);
@@ -1259,7 +1571,15 @@ namespace DaggerfallWorkshop.Game.Serialization
 
             // Save screenshot
             byte[] bytes = screenshot.EncodeToJPG();
-            File.WriteAllBytes(Path.Combine(path, screenshotFilename), bytes);
+            WriteSaveBytes(Path.Combine(path, screenshotFilename), bytes);
+
+            // SaveInfo.txt is written last: EnumerateSaveFolders only accepts a
+            // folder that has it, so an interrupted save never appears in the list.
+WriteSaveFile(Path.Combine(path, saveInfoFilename), saveInfoJson);
+
+            // Every file of the set now exists as <name>.new. One commit swaps
+            // them in, and a crash before it leaves the previous save untouched.
+            CommitSaveTransaction(path);
 
             // Raise OnSaveEvent
             RaiseOnSaveEvent(saveData);
@@ -1364,9 +1684,35 @@ namespace DaggerfallWorkshop.Game.Serialization
 
         IEnumerator LoadGame(string path)
         {
+            try
+            {
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.BeginLoad();
+            long phaseStamp = DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Stamp();
+            // The measured load blocks the main thread for ~31 s in a dungeon and
+            // ~4 s in a building.  Rendering a half-built world during those blocks
+            // is what makes the screen look frozen mid-picture, so the camera draws
+            // black until the world is restored, and the player only ever sees the
+            // finished frame.
+            // The cover is already up: Load(int) raises it before the coroutine runs.
             GameManager.Instance.PlayerDeath.ClearDeathAnimation();
             GameManager.Instance.PlayerMotor.CancelMovement = true;
             InputManager.Instance.ClearAllActions();
+            /* A load can begin while the run and auto-run latches are still set
+             * from the session before it.  ClearAllActions() zeroes the cached
+             * axes but leaves ToggleAutorun/ToggleRun and the speed changer's
+             * run modes untouched, and ToggleAutorun re-applies full forward
+             * force every frame on its own.  The restored world then starts
+             * with the character running forward until a backwards input or a
+             * second AutoRun press clears the latch.  Reset both the latches
+             * and Unity's cached axes at the load boundary. */
+            InputManager.Instance.ToggleAutorun = false;
+            InputManager.Instance.ToggleRun = false;
+            if (GameManager.Instance.SpeedChanger != null)
+            {
+                GameManager.Instance.SpeedChanger.runningMode = false;
+                GameManager.Instance.SpeedChanger.sneakingMode = false;
+                GameManager.Instance.SpeedChanger.isRunning = false;
+            }
             QuestMachine.Instance.ClearState();
             stateManager.ClearSceneCache();
             PlayerEntity playerEntity = GameManager.Instance.PlayerEntity;
@@ -1403,7 +1749,9 @@ namespace DaggerfallWorkshop.Game.Serialization
             }
 
             // Deserialize JSON strings
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("prelude", ref phaseStamp);
             SaveData_v1 saveData = saveDataCache ?? Deserialize(typeof(SaveData_v1), saveDataJson) as SaveData_v1;
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("deserialize", ref phaseStamp);
 
             // Must have a serializable player
             if (!stateManager.SerializablePlayer)
@@ -1411,6 +1759,16 @@ namespace DaggerfallWorkshop.Game.Serialization
 
             // Call start load event
             RaiseOnStartLoadEvent(saveData);
+
+            // Give the loading card one frame to render before the restore
+            // work starts. Without this the card is enabled inside a frame that
+            // then runs to completion, so a save load never showed it.
+            yield return null;
+
+            // Free the world being left before the new one is restored, so the
+            // allocator reserve does not grow to the sum of both locations.
+            yield return DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2MemoryGovernor.ShedBeforeLoad();
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("shed", ref phaseStamp);
 
             // Immediately set date so world is loaded with correct season
             RestoreDateTimeData(saveData.dateAndTime);
@@ -1435,6 +1793,7 @@ namespace DaggerfallWorkshop.Game.Serialization
                 // Clear discovery data when not in save, or live state will be retained from previous session
                 GameManager.Instance.PlayerGPS.ClearDiscoveryData();
             }
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("discovery", ref phaseStamp);
 
             // Must have PlayerEnterExit to respawn player at saved location
             PlayerEnterExit playerEnterExit = stateManager.SerializablePlayer.GetComponent<PlayerEnterExit>();
@@ -1464,6 +1823,7 @@ namespace DaggerfallWorkshop.Game.Serialization
             {
                 Debug.Log("LoadGame() did not find saved faction data. Player will resume with default faction state.");
             }
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("faction", ref phaseStamp);
 
             // Restore quest machine state
             if (!string.IsNullOrEmpty(questDataJson))
@@ -1471,17 +1831,15 @@ namespace DaggerfallWorkshop.Game.Serialization
                 QuestMachine.QuestMachineData_v1 questData = Deserialize(typeof(QuestMachine.QuestMachineData_v1), questDataJson, true) as QuestMachine.QuestMachineData_v1;
                 QuestMachine.Instance.RestoreSaveData(questData);
             }
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("quest", ref phaseStamp);
 
-            // Restore conversation data (must be done after quest data restoration)
-            if (!string.IsNullOrEmpty(conversationDataJson))
-            {
-                TalkManager.SaveDataConversation conversationData = Deserialize(typeof(TalkManager.SaveDataConversation), conversationDataJson) as TalkManager.SaveDataConversation;
-                GameManager.Instance.TalkManager.RestoreConversationData(conversationData);
-            }
-            else
-            {
-                GameManager.Instance.TalkManager.RestoreConversationData(null);
-            }
+            // Restore conversation data (must be done after quest data restoration).
+            // Measured on the R36S, the fullSerializer parse of this one file costs
+            // ~2.8 s of the blocking load, so it is parsed on a worker thread while
+            // the rest of the load runs and applied on the main thread right after
+            // the load completes (see ApplyDeferredConversation).
+            StartConversationParse(conversationDataJson);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("conversation", ref phaseStamp);
 
             // Restore notebook data
             if (!string.IsNullOrEmpty(notebookDataJson))
@@ -1489,6 +1847,7 @@ namespace DaggerfallWorkshop.Game.Serialization
                 PlayerNotebook.NotebookData_v1 notebookData = Deserialize(typeof(PlayerNotebook.NotebookData_v1), notebookDataJson) as PlayerNotebook.NotebookData_v1;
                 playerEntity.Notebook.RestoreNotebookData(notebookData);
             }
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("notebook", ref phaseStamp);
 
             // Try to restore WorldData variants data
             // If this fails for some reason then whole game will fail loading
@@ -1506,9 +1865,11 @@ namespace DaggerfallWorkshop.Game.Serialization
                 DaggerfallUI.AddHUDText("Failed to load `WorldVariationData`. Load will try to continue without world variants.", 3);
                 DaggerfallUnity.LogMessage(string.Format("Failed to load world variants. `WorldVariationData.txt` may be corrupt or variants failed to restore. Exception: {0}", ex.Message), true);
             }
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("variants", ref phaseStamp);
 
             // Restore player position to world
             playerEnterExit.RestorePositionHelper(saveData.playerData.playerPosition, true, false);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("restore-position", ref phaseStamp);
 
             //Restore Travel Map settings
             DaggerfallUI.Instance.DfTravelMapWindow.SetTravelMapFromSaveData(saveData.travelMapData);
@@ -1527,9 +1888,11 @@ namespace DaggerfallWorkshop.Game.Serialization
 
             // Wait another frame so everthing has a chance to register
             yield return new WaitForEndOfFrame();
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("respawn-wait", ref phaseStamp);
 
             // Restore save data to objects in newly spawned world
             RestoreSaveData(saveData);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("restore-world", ref phaseStamp);
 
             // Load automap state
             try
@@ -1548,6 +1911,7 @@ namespace DaggerfallWorkshop.Game.Serialization
                 string message = string.Format("Failed to load automap state. Message: {0}", ex.Message);
                 Debug.Log(message);
             }
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("automap", ref phaseStamp);
 
             // Clear any orphaned quest items
             RemoveAllOrphanedItems();
@@ -1576,17 +1940,60 @@ namespace DaggerfallWorkshop.Game.Serialization
                 }
             }
 
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("mods", ref phaseStamp);
             // Clamp legal reputation
             playerEntity.ClampLegalReputations();
 
-            // Lower load in progress flag
-            loadInProgress = false;
+            // The conversation state is applied while the load cover is still up:
+            // RestoreConversationData runs on the main thread and costs seconds, and
+            // letting it run after the cover lifted turned into a freeze right on
+            // the first visible frame.
+            long conversationApplyStamp = DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.Stamp();
+            yield return ApplyDeferredConversation();
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("conversation-apply", ref conversationApplyStamp);
 
-            // Fade out from black
+            // Everything that still blocks the main thread stays under the cover.
+            // Measured on device, the work after OnLoad is what the player saw as
+            // "the picture appeared and froze": OnLoad rebuilds the whole dungeon
+            // automap, the memory governor runs UnloadUnusedAssets plus a full
+            // collection, and DaggerfallGC fires its asset unload six frames later.
             DaggerfallUI.Instance.FadeBehaviour.FadeHUDFromBlack(1.0f);
+
+#if PORTABLE_RUNTIME_V2_DEVICE_PAUSE_DIAGNOSTIC
+            deviceDiagnosticLastSuccessfulSaveName = deviceDiagnosticPendingSaveName;
+            deviceDiagnosticLastSuccessfulCharacterName = deviceDiagnosticPendingCharacterName;
+            deviceDiagnosticPendingSaveName = string.Empty;
+            deviceDiagnosticPendingCharacterName = string.Empty;
+#endif
 
             // Raise OnLoad event
             RaiseOnLoadEvent(saveData);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("onload-events", ref conversationApplyStamp);
+
+            yield return DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2MemoryGovernor.WaitForSaveLoadRelease();
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("release-wait", ref conversationApplyStamp);
+            // The load itself schedules DaggerfallGC's forced asset unload: it
+            // counts six frames and then calls Resources.UnloadUnusedAssets
+            // (~2.2 s measured here).  Wait for it, otherwise it lands on a
+            // visible frame.  Bounded so a stuck unload cannot keep the cover.
+            float unloadDeadline = Time.realtimeSinceStartup + 15f;
+            while (DaggerfallGC.IsUnloadingAssets &&
+                   Time.realtimeSinceStartup < unloadDeadline)
+                yield return null;
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("unload-wait", ref conversationApplyStamp);
+            yield return new WaitForSecondsRealtime(0.5f);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.MarkLoad("settle", ref conversationApplyStamp);
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2LoadTiming.LogLoad("load", true);
+            EndLoadBlackout();
+                    }
+            finally
+            {
+                // A failed or early-exited load must never leave the
+                // progress flag set or the cover up: one corrupt save
+                // used to wedge save and load for the whole session.
+                loadInProgress = false;
+                EndLoadBlackout();
+            }
         }
 
         /// <summary>

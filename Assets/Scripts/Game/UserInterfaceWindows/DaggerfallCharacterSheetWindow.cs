@@ -41,6 +41,8 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         bool leveling = false;
 
         const int oghmaBonusPool = 30;
+        const float InfoValueTextScale = 1.15f;
+        const float AttributeTextScale = 1.2f;
 
         SoundClips levelUpSound = SoundClips.LevelUp;
 
@@ -119,6 +121,14 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             fatigueLabel = DaggerfallUI.AddDefaultShadowedTextLabel(new Vector2(57, 54), NativePanel);
             healthLabel = DaggerfallUI.AddDefaultShadowedTextLabel(new Vector2(52, 64), NativePanel);
             encumbranceLabel = DaggerfallUI.AddDefaultShadowedTextLabel(new Vector2(90, 74), NativePanel);
+            nameLabel.TextScale = InfoValueTextScale;
+            raceLabel.TextScale = InfoValueTextScale;
+            classLabel.TextScale = InfoValueTextScale;
+            levelLabel.TextScale = InfoValueTextScale;
+            goldLabel.TextScale = InfoValueTextScale;
+            fatigueLabel.TextScale = InfoValueTextScale;
+            healthLabel.TextScale = InfoValueTextScale;
+            encumbranceLabel.TextScale = InfoValueTextScale;
 
             // Setup stat labels
             Vector2 panelPos = new Vector2(141, 17);
@@ -127,6 +137,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
                 statPanels[i] = DaggerfallUI.AddPanel(new Rect(panelPos.x, panelPos.y, 28, 6), NativePanel);
                 statLabels[i] = DaggerfallUI.AddDefaultShadowedTextLabel(Vector2.zero, statPanels[i]);
                 statLabels[i].HorizontalAlignment = HorizontalAlignment.Center;
+                statLabels[i].TextScale = AttributeTextScale;
                 panelPos.y += 24f;
             }
 

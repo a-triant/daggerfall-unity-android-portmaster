@@ -38,6 +38,7 @@ namespace DaggerfallWorkshop.Utility
         PlayerMotor playerMotor = null;
         AcrobatMotor acrobatMotor = null;
         PlayerGroundMotor groundMotor = null;
+        bool hasMapPixelSnapshot;
         DFPosition lastMapPixel;
         DFPosition currentMapPixel;
 
@@ -91,13 +92,38 @@ namespace DaggerfallWorkshop.Utility
 
         void FixedUpdate()
         {
-            // Must have streaming world reference
-            if (!StreamingWorld)
+#if UNITY_EDITOR
+            using DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.Scope fixedUpdateAttributionTiming =
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.BeginScope(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.FloatingOrigin);
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution
+                .ShouldSuppressMeaningfulWork(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.FloatingOrigin))
+            {
+                return;
+            }
+#endif
+            StreamingWorld streamingWorld = StreamingWorld;
+            if (!streamingWorld)
                 return;
 
             // Do nothing during streaming world init
-            if (StreamingWorld.IsInit)
+            if (streamingWorld.IsInit)
                 return;
+
+            // Keep one player-GPS reference for this callback. StreamingWorld
+            // can replace it while a streamed scene is being reconstructed.
+            PlayerGPS localPlayerGPS = streamingWorld.LocalPlayerGPS;
+            if (localPlayerGPS == null || playerMotor == null || groundMotor == null || acrobatMotor == null)
+                return;
+            if (streamingWorld.StreamingTarget == null)
+                return;
+
+            if (!hasMapPixelSnapshot)
+            {
+                Initialize(localPlayerGPS);
+                return;
+            }
 
             // Get Y change
             float yChange = 0;
@@ -109,7 +135,7 @@ namespace DaggerfallWorkshop.Utility
 
             // Get X-Z (map pixel) change
             float xChange = 0, zChange = 0;
-            if (CheckMapPosition())
+            if (CheckMapPosition(localPlayerGPS))
             {
                 xChange = (currentMapPixel.X - lastMapPixel.X) * (MapsFile.WorldMapTerrainDim * MeshReader.GlobalScale);
                 zChange = (currentMapPixel.Y - lastMapPixel.Y) * (MapsFile.WorldMapTerrainDim * MeshReader.GlobalScale);
@@ -123,7 +149,7 @@ namespace DaggerfallWorkshop.Utility
                 OffsetPlayerController(offset);
 
                 // Offset streaming world
-                OffsetChildren(StreamingWorld.StreamingTarget.gameObject, offset);
+                OffsetChildren(streamingWorld.StreamingTarget.gameObject, offset);
 
                 // Offset loaded enemies
                 // Not that many in DFU, but it happens in mods
@@ -153,15 +179,30 @@ namespace DaggerfallWorkshop.Utility
 
         void Initialize()
         {
-            groundMotor.ClearActivePlatform();
-            DFPosition mapPixel = StreamingWorld.LocalPlayerGPS.CurrentMapPixel;
-            currentMapPixel = mapPixel;
-            lastMapPixel = mapPixel;
+            Initialize(StreamingWorld == null ? null : StreamingWorld.LocalPlayerGPS);
         }
 
-        bool CheckMapPosition()
+        void Initialize(PlayerGPS localPlayerGPS)
         {
-            DFPosition mapPixel = StreamingWorld.LocalPlayerGPS.CurrentMapPixel;
+            if (StreamingWorld == null || localPlayerGPS == null || groundMotor == null)
+            {
+                hasMapPixelSnapshot = false;
+                return;
+            }
+
+            groundMotor.ClearActivePlatform();
+            DFPosition mapPixel = localPlayerGPS.CurrentMapPixel;
+            currentMapPixel = mapPixel;
+            lastMapPixel = mapPixel;
+            hasMapPixelSnapshot = true;
+        }
+
+        bool CheckMapPosition(PlayerGPS localPlayerGPS)
+        {
+            if (localPlayerGPS == null)
+                return false;
+
+            DFPosition mapPixel = localPlayerGPS.CurrentMapPixel;
             if (mapPixel.X != currentMapPixel.X ||
                 mapPixel.Y != currentMapPixel.Y)
             {

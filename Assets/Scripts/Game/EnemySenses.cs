@@ -17,6 +17,7 @@ using DaggerfallConnect;
 using DaggerfallWorkshop.Game.Questing;
 using DaggerfallWorkshop.Game.Utility;
 using System.Collections.Generic;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop.Game
 {
@@ -26,6 +27,16 @@ namespace DaggerfallWorkshop.Game
     public class EnemySenses : MonoBehaviour
     {
         public static readonly Vector3 ResetPlayerPos = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+        bool ShouldSkipDiagnosticPhysicsQuery()
+        {
+            return PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                PortableRuntimeV2ToolboxFeature.NonPlayerPhysicsQueries,
+                this,
+                PortableRuntimeV2ToolboxLocality.Enemies);
+        }
+#endif
 
 
         public float SightRadius = 4096 * MeshReader.GlobalScale;       // Range of enemy sight
@@ -41,6 +52,11 @@ namespace DaggerfallWorkshop.Game
         EnemyEntity enemyEntity;
         bool targetInSight;
         bool playerInSight;
+        bool targetSearchInProgress;
+#if UNITY_EDITOR
+        bool directPlayerSightPrecheckInProgress;
+        bool lastStockCanSeeTargetIssuedPhysicsQuery;
+#endif
         bool targetInEarshot;
         Vector3 directionToTarget;
         float distanceToPlayer;
@@ -85,13 +101,33 @@ namespace DaggerfallWorkshop.Game
         public DaggerfallEntityBehaviour Target
         {
             get { return target; }
-            set { target = value; }
+            set
+            {
+                if (target == value)
+                    return;
+
+                DaggerfallEntityBehaviour oldTarget = target;
+                target = value;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                PortableRuntimeV2DungeonEnemyDormancy.NotifyTargetAssignment(this, oldTarget, value);
+#endif
+            }
         }
 
         public DaggerfallEntityBehaviour SecondaryTarget
         {
             get { return secondaryTarget; }
-            set { secondaryTarget = value; }
+            set
+            {
+                if (secondaryTarget == value)
+                    return;
+
+                DaggerfallEntityBehaviour oldTarget = secondaryTarget;
+                secondaryTarget = value;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                PortableRuntimeV2DungeonEnemyDormancy.NotifyTargetAssignment(this, oldTarget, value);
+#endif
+            }
         }
 
         public bool TargetInSight
@@ -102,7 +138,17 @@ namespace DaggerfallWorkshop.Game
         public bool DetectedTarget
         {
             get { return detectedTarget; }
-            set { detectedTarget = value; }
+            set
+            {
+                if (value && !detectedTarget)
+                {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    PortableRuntimeV2DungeonEnemyDormancy.Wake(this);
+#endif
+                }
+
+                detectedTarget = value;
+            }
         }
 
         public bool TargetInEarshot
@@ -164,7 +210,17 @@ namespace DaggerfallWorkshop.Game
         public bool HasEncounteredPlayer
         {
             get { return hasEncounteredPlayer; }
-            set { hasEncounteredPlayer = value; }
+            set
+            {
+                if (value && !hasEncounteredPlayer)
+                {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    PortableRuntimeV2DungeonEnemyDormancy.Wake(this);
+#endif
+                }
+
+                hasEncounteredPlayer = value;
+            }
         }
 
         public bool WouldBeSpawnedInClassic
@@ -176,7 +232,17 @@ namespace DaggerfallWorkshop.Game
         public QuestResourceBehaviour QuestBehaviour
         {
             get { return questBehaviour; }
-            set { questBehaviour = value; }
+            set
+            {
+                if (value && questBehaviour != value)
+                {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    PortableRuntimeV2DungeonEnemyDormancy.Wake(this);
+#endif
+                }
+
+                questBehaviour = value;
+            }
         }
 
         public float TargetRateOfApproach
@@ -188,7 +254,57 @@ namespace DaggerfallWorkshop.Game
         public float LastHadLOSTimer
         {
             get { return lastHadLOSTimer; }
-            set { lastHadLOSTimer = value; }
+            set
+            {
+                if (value > 0f && lastHadLOSTimer <= 0f)
+                {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    PortableRuntimeV2DungeonEnemyDormancy.Wake(this);
+#endif
+                }
+
+                lastHadLOSTimer = value;
+            }
+        }
+
+        internal bool HasDormancySafeSensingState(DaggerfallEntityBehaviour expectedPlayer)
+        {
+            return player == expectedPlayer &&
+                target == null &&
+                secondaryTarget == null &&
+                targetSenses == null &&
+                !targetInSight &&
+                !playerInSight &&
+                !targetInEarshot &&
+                !detectedTarget &&
+                !hasEncounteredPlayer &&
+                !sawSecondaryTarget &&
+                !blockedByIllusionEffect &&
+                actionDoor == null &&
+                lastHadLOSTimer <= 0f &&
+                targetRateOfApproach == 0f &&
+                lastDistanceToTarget == 0f &&
+                IsResetPosition(lastKnownTargetPos) &&
+                IsResetPosition(predictedTargetPos) &&
+                IsStockHandler(CanSeeTargetHandler, "CanSeeTarget") &&
+                IsStockHandler(CanHearTargetHandler, "CanHearTarget") &&
+                IsStockHandler(BlockedByIllusionEffectHandler, "BlockedByIllusionEffect") &&
+                IsStockHandler(CanDetectOtherwiseHandler, "CanDetectOtherwiseDefault");
+        }
+
+        static bool IsResetPosition(Vector3 position)
+        {
+            return position.x == float.MaxValue &&
+                position.y == float.MaxValue &&
+                position.z == float.MaxValue;
+        }
+
+        bool IsStockHandler(System.Delegate handler, string methodName)
+        {
+            return handler != null &&
+                handler.Target == this &&
+                handler.Method.DeclaringType == typeof(EnemySenses) &&
+                handler.Method.Name == methodName;
         }
 
         //Delegates to allow mods to replace or extend senses logic.
@@ -212,7 +328,7 @@ namespace DaggerfallWorkshop.Game
             BlockedByIllusionEffectHandler = BlockedByIllusionEffect;
             CanSeeTargetHandler = CanSeeTarget;
             CanHearTargetHandler = CanHearTarget;
-            CanDetectOtherwiseHandler = delegate (DaggerfallEntityBehaviour target) { return false; };
+            CanDetectOtherwiseHandler = CanDetectOtherwiseDefault;
 
             mobile = GetComponent<DaggerfallEnemy>().MobileUnit;
             entityBehaviour = GetComponent<DaggerfallEntityBehaviour>();
@@ -242,8 +358,72 @@ namespace DaggerfallWorkshop.Game
 
         void FixedUpdate()
         {
-            if (GameManager.Instance.DisableAI)
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.EnemySenses,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Enemies))
                 return;
+#endif
+#if UNITY_EDITOR
+            using DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.Scope fixedUpdateAttributionTiming =
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.BeginScope(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.EnemySenses);
+#endif
+#if UNITY_EDITOR
+            // Locals keep the candidate strictly within this FixedUpdate.
+            // GetTargets invalidates them before it can change target/query state.
+            bool hasReusableDirectPlayerSightResult = false;
+            bool reusableDirectPlayerSightResult = false;
+            bool targetSearchOccurred = false;
+            directPlayerSightPrecheckInProgress = false;
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.EntitiesAiEffects))
+            {
+                PortableRuntimeV2SourceTimings.Count(
+                    PortableRuntimeV2SourceTimingCounter.EnemySensesCalls);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordCallback(
+            PortableRuntimeV2FrameWorkSubsystem.EnemyAiFixedUpdate);
+#endif
+#if UNITY_EDITOR
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution
+                .ShouldSuppressMeaningfulWork(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.EnemySenses))
+            {
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.EnemyAiFixedUpdate);
+                return;
+            }
+#endif
+            if (GameManager.Instance.DisableAI)
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.EnemyAiFixedUpdate);
+#endif
+                return;
+            }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (PortableRuntimeV2DungeonEnemyDormancy.ShouldSkipFixedUpdate(this))
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.EnemyAiFixedUpdate);
+#endif
+                return;
+            }
+#endif
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordMeaningfulWork(
+                PortableRuntimeV2FrameWorkSubsystem.EnemyAiFixedUpdate);
+#endif
 
             targetPosPredictTimer += Time.deltaTime;
             if (targetPosPredictTimer >= predictionInterval)
@@ -381,7 +561,27 @@ namespace DaggerfallWorkshop.Game
                 {
                     distanceToTarget = distanceToPlayer;
                     directionToTarget = toPlayer.normalized;
+#if UNITY_EDITOR
+                    bool stockSightHandler = CanSeeTargetHandler == CanSeeTarget;
+                    directPlayerSightPrecheckInProgress = true;
+                    try
+                    {
+                        playerInSight = CanSeeTargetHandler(player);
+                    }
+                    finally
+                    {
+                        directPlayerSightPrecheckInProgress = false;
+                    }
+
+                    if (PortableRuntimeV2EnemyQueryOptimizations.DuplicatePlayerSightEnabled &&
+                        stockSightHandler && lastStockCanSeeTargetIssuedPhysicsQuery)
+                    {
+                        hasReusableDirectPlayerSightResult = true;
+                        reusableDirectPlayerSightResult = playerInSight;
+                    }
+#else
                     playerInSight = CanSeeTargetHandler(player);
+#endif
                 }
 
                 if (classicTargetUpdateTimer > 5)
@@ -391,7 +591,13 @@ namespace DaggerfallWorkshop.Game
                     // Is enemy in area around player or can see player?
                     if (wouldBeSpawnedInClassic || playerInSight)
                     {
+#if UNITY_EDITOR
+                        targetSearchOccurred = true;
+                        hasReusableDirectPlayerSightResult = false;
+#endif
+                        targetSearchInProgress = true;
                         GetTargets();
+                        targetSearchInProgress = false;
 
                         if (target != null && target != player)
                             targetSenses = target.GetComponent<EnemySenses>();
@@ -417,7 +623,27 @@ namespace DaggerfallWorkshop.Game
                 {
                     distanceToTarget = distanceToPlayer;
                     directionToTarget = toPlayer.normalized;
+#if UNITY_EDITOR
+                    bool reusablePlayerSight;
+                    if (PortableRuntimeV2EnemyQueryOptimizations.TryGetReusableDirectPlayerSightResult(
+                        PortableRuntimeV2EnemyQueryOptimizations.DuplicatePlayerSightEnabled,
+                        hasReusableDirectPlayerSightResult,
+                        CanSeeTargetHandler == CanSeeTarget,
+                        target == player,
+                        targetSearchOccurred,
+                        reusableDirectPlayerSightResult,
+                        out reusablePlayerSight))
+                    {
+                        targetInSight = reusablePlayerSight;
+                        PortableRuntimeV2EnemyPhysicsQueryDiagnostics.RecordDuplicatePlayerSightReuse();
+                    }
+                    else
+                    {
+                        targetInSight = CanSeeTargetHandler(player);
+                    }
+#else
                     targetInSight = CanSeeTargetHandler(player);
+#endif
                 }
                 else
                 {
@@ -534,6 +760,10 @@ namespace DaggerfallWorkshop.Game
                 GameManager.Instance.PlayerEntity.SetEnemyAlert(true);
         }
 
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
+
 
         #region Public Methods
 
@@ -548,8 +778,38 @@ namespace DaggerfallWorkshop.Game
             }
 
             // If aware of target, if distance is too far or can see nothing is there, use last known position as assumed current position
-            if (targetInSight || targetInEarshot || (predictedTargetPos - transform.position).magnitude > SightRadius + mobile.Enemy.SightModifier
-                || !Physics.Raycast(transform.position, (predictedTargetPosWithoutLead - transform.position).normalized, out tempHit, SightRadius + mobile.Enemy.SightModifier, DFULayerMasks.CorporealMask))
+            bool useLastKnownPosition = targetInSight || targetInEarshot ||
+                (predictedTargetPos - transform.position).magnitude > SightRadius + mobile.Enemy.SightModifier;
+            if (!useLastKnownPosition)
+            {
+                Vector3 rayDirection = (predictedTargetPosWithoutLead - transform.position).normalized;
+                float maxDistance = SightRadius + mobile.Enemy.SightModifier;
+                bool preconditionRayHit;
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                if (ShouldSkipDiagnosticPhysicsQuery())
+                {
+                    preconditionRayHit = false;
+                    tempHit = default(RaycastHit);
+                }
+                else
+#endif
+                    preconditionRayHit = Physics.Raycast(
+                        transform.position, rayDirection, out tempHit, maxDistance, DFULayerMasks.CorporealMask);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                    PortableRuntimeV2FrameWorkOperation.PhysicsRaycasts);
+#endif
+#if UNITY_EDITOR
+                PortableRuntimeV2EnemyPhysicsQueryDiagnostics.Record(
+                    PortableRuntimeV2EnemyPhysicsQuerySite.SensesPredictTargetRay,
+                    PortableRuntimeV2EnemyPhysicsQueryReason.Default,
+                    this, target, preconditionRayHit, PortableRuntimeV2EnemyPhysicsQueryKind.Ray,
+                    transform.position, Vector3.zero, rayDirection, maxDistance, 0f, DFULayerMasks.CorporealMask);
+#endif
+                useLastKnownPosition = !preconditionRayHit;
+            }
+
+            if (useLastKnownPosition)
             {
                 assumedCurrentPosition = lastKnownTargetPos;
             }
@@ -604,7 +864,29 @@ namespace DaggerfallWorkshop.Game
                 // Don't predict target will move through obstacles (prevent predicting movement through walls)
                 RaycastHit hit;
                 Ray ray = new Ray(assumedCurrentPosition, (prediction - assumedCurrentPosition).normalized);
-                if (Physics.Raycast(ray, out hit, (prediction - assumedCurrentPosition).magnitude, DFULayerMasks.CorporealMask))
+                float segmentDistance = (prediction - assumedCurrentPosition).magnitude;
+                bool segmentHit;
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                if (ShouldSkipDiagnosticPhysicsQuery())
+                {
+                    segmentHit = false;
+                    hit = default(RaycastHit);
+                }
+                else
+#endif
+                    segmentHit = Physics.Raycast(ray, out hit, segmentDistance, DFULayerMasks.CorporealMask);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                    PortableRuntimeV2FrameWorkOperation.PhysicsRaycasts);
+#endif
+#if UNITY_EDITOR
+                PortableRuntimeV2EnemyPhysicsQueryDiagnostics.Record(
+                    PortableRuntimeV2EnemyPhysicsQuerySite.SensesPredictionSegmentRay,
+                    PortableRuntimeV2EnemyPhysicsQueryReason.Default,
+                    this, target, segmentHit, PortableRuntimeV2EnemyPhysicsQueryKind.Ray,
+                    ray.origin, Vector3.zero, ray.direction, segmentDistance, 0f, DFULayerMasks.CorporealMask);
+#endif
+                if (segmentHit)
                     prediction = assumedCurrentPosition;
             }
 
@@ -682,6 +964,11 @@ namespace DaggerfallWorkshop.Game
             return Dice100.FailedRoll(chance);
         }
 
+        bool CanDetectOtherwiseDefault(DaggerfallEntityBehaviour target)
+        {
+            return false;
+        }
+
         public bool TargetIsWithinYawAngle(float targetAngle, Vector3 targetPos)
         {
             Vector3 toTarget = targetPos - transform.position;
@@ -749,6 +1036,9 @@ namespace DaggerfallWorkshop.Game
 
         void GetTargets()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2DungeonEnemyRootCulling.WakeCandidatesWithinSight(this);
+#endif
             DaggerfallEntityBehaviour highestPriorityTarget = null;
             DaggerfallEntityBehaviour secondHighestPriorityTarget = null;
             float highestPriority = -1;
@@ -872,8 +1162,25 @@ namespace DaggerfallWorkshop.Game
             }
         }
 
+        void OnDisable()
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2DungeonEnemyDormancy.Forget(this);
+#endif
+        }
+
+        void OnDestroy()
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2DungeonEnemyDormancy.Forget(this);
+#endif
+        }
+
         bool CanSeeTarget(DaggerfallEntityBehaviour target)
         {
+#if UNITY_EDITOR
+            lastStockCanSeeTargetIssuedPhysicsQuery = false;
+#endif
             bool seen = false;
             actionDoor = null;
 
@@ -901,7 +1208,36 @@ namespace DaggerfallWorkshop.Game
                     Vector3 eyeDirectionToTarget = eyeToTarget.normalized;
                     Ray ray = new Ray(eyePos, eyeDirectionToTarget);
 
-                    if (Physics.Raycast(ray, out hit, SightRadius, DFULayerMasks.CorporealMask))
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                    PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                        PortableRuntimeV2FrameWorkOperation.PhysicsRaycasts);
+#endif
+                    bool sightRayHit;
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                    if (ShouldSkipDiagnosticPhysicsQuery())
+                    {
+                        sightRayHit = false;
+                        hit = default(RaycastHit);
+                    }
+                    else
+#endif
+                        sightRayHit = Physics.Raycast(ray, out hit, SightRadius, DFULayerMasks.CorporealMask);
+#if UNITY_EDITOR
+                    lastStockCanSeeTargetIssuedPhysicsQuery = true;
+                    PortableRuntimeV2EnemyPhysicsQueryReason queryReason = targetSearchInProgress
+                        ? PortableRuntimeV2EnemyPhysicsQueryReason.TargetAcquisitionCandidate
+                        : (directPlayerSightPrecheckInProgress
+                            ? PortableRuntimeV2EnemyPhysicsQueryReason.DirectPlayerSightPrecheck
+                            : (target == this.target
+                                ? PortableRuntimeV2EnemyPhysicsQueryReason.SelectedTargetSight
+                                : PortableRuntimeV2EnemyPhysicsQueryReason.SightPrecheckOutsideClassicRange));
+                    PortableRuntimeV2EnemyPhysicsQueryDiagnostics.Record(
+                        PortableRuntimeV2EnemyPhysicsQuerySite.SensesTargetSightRay,
+                        queryReason,
+                        this, target, sightRayHit, PortableRuntimeV2EnemyPhysicsQueryKind.Ray,
+                        ray.origin, Vector3.zero, ray.direction, SightRadius, 0f, DFULayerMasks.CorporealMask);
+#endif
+                    if (sightRayHit)
                     {
                         // Check if hit was target
                         DaggerfallEntityBehaviour entity = hit.transform.gameObject.GetComponent<DaggerfallEntityBehaviour>();
@@ -925,13 +1261,56 @@ namespace DaggerfallWorkshop.Game
         bool CanHearTarget()
         {
             float hearingScale = 1f;
+            bool useHotPathOptimization =
+                PortableRuntimeV2ActorHotPathOptimizations.Enabled;
+            bool withinHearingRange = false;
+
+            // The stock method returns false for every out-of-range target,
+            // even when the ray hits no static geometry. Avoid that ray only
+            // when the same final stock predicate already proves the result.
+            if (useHotPathOptimization)
+            {
+                float maximumHearingDistance =
+                    (HearingRadius * hearingScale) + mobile.Enemy.HearingModifier;
+                withinHearingRange = PortableRuntimeV2ActorHotPathOptimizations
+                    .IsWithinHearingRange(distanceToTarget, maximumHearingDistance);
+                if (PortableRuntimeV2ActorHotPathOptimizations
+                    .ShouldSkipHearingRaycast(useHotPathOptimization, withinHearingRange))
+                {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ACTOR_HOT_PATH_DIAGNOSTICS
+                    PortableRuntimeV2ActorHotPathOptimizations.RecordSkippedHearingRaycast();
+#endif
+                    return false;
+                }
+            }
 
             // If something is between enemy and target then return false (was reduce hearingScale by half), to minimize
             // enemies walking against walls.
             // Hearing is not impeded by doors or other non-static objects
             RaycastHit hit;
             Ray ray = new Ray(transform.position, directionToTarget);
-            if (Physics.Raycast(ray, out hit, 100000, DFULayerMasks.CorporealMask))
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsRaycasts);
+#endif
+            bool hearingRayHit;
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (ShouldSkipDiagnosticPhysicsQuery())
+            {
+                hearingRayHit = false;
+                hit = default(RaycastHit);
+            }
+            else
+#endif
+                hearingRayHit = Physics.Raycast(ray, out hit, 100000, DFULayerMasks.CorporealMask);
+#if UNITY_EDITOR
+            PortableRuntimeV2EnemyPhysicsQueryDiagnostics.Record(
+                PortableRuntimeV2EnemyPhysicsQuerySite.SensesHearingRay,
+                PortableRuntimeV2EnemyPhysicsQueryReason.HearingForDetectedUnseenTarget,
+                this, target, hearingRayHit, PortableRuntimeV2EnemyPhysicsQueryKind.Ray,
+                ray.origin, Vector3.zero, ray.direction, 100000f, 0f, DFULayerMasks.CorporealMask);
+#endif
+            if (hearingRayHit)
             {
                 //DaggerfallEntityBehaviour entity = hit.transform.gameObject.GetComponent<DaggerfallEntityBehaviour>();
                 if (GameObjectHelper.IsStaticGeometry(hit.transform.gameObject))
@@ -939,7 +1318,9 @@ namespace DaggerfallWorkshop.Game
             }
 
             // TODO: Modify this by how much noise the target is making
-            return distanceToTarget < (HearingRadius * hearingScale) + mobile.Enemy.HearingModifier;
+            return useHotPathOptimization
+                ? withinHearingRange
+                : distanceToTarget < (HearingRadius * hearingScale) + mobile.Enemy.HearingModifier;
         }
 
         #endregion

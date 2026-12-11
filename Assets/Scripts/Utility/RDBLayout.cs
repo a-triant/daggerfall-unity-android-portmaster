@@ -20,6 +20,7 @@ using DaggerfallConnect.Arena2;
 using DaggerfallWorkshop.Game;
 using DaggerfallWorkshop.Game.Serialization;
 using DaggerfallWorkshop.Utility;
+using DaggerfallWorkshop.PortableRuntimeV2;
 using DaggerfallWorkshop.Utility.AssetInjection;
 using DaggerfallWorkshop.Game.Questing;
 using DaggerfallWorkshop.Game.Items;
@@ -38,7 +39,6 @@ namespace DaggerfallWorkshop.Utility
         const int redBrickDoorModelID = 72100;
         const int minTapestryID = 42500;
         const int maxTapestryID = 42571;
-
         // Torch audio range and volume
         const float torchMaxDistance = 5f;
         const float torchVolume = 0.7f;
@@ -166,6 +166,10 @@ namespace DaggerfallWorkshop.Utility
             GameObject actionModelsNode = new GameObject("Action Models");
             modelsNode.transform.parent = daggerfallBlockGO.transform;
             actionModelsNode.transform.parent = daggerfallBlockGO.transform;
+#if UNITY_EDITOR
+            List<PortableRuntimeV2RdbTapestryBatch.SourceCandidate> passiveTapestrySources =
+                isAutomapRun ? null : new List<PortableRuntimeV2RdbTapestryBatch.SourceCandidate>();
+#endif
 
             // Add models
             List<StaticDoor> exitDoors;
@@ -180,7 +184,21 @@ namespace DaggerfallWorkshop.Utility
                 combiner,
                 modelsNode.transform,
                 actionModelsNode.transform,
+#if UNITY_EDITOR
+                isAutomapRun,
+                passiveTapestrySources);
+#else
                 isAutomapRun);
+#endif
+
+#if UNITY_EDITOR
+            if (passiveTapestrySources != null && passiveTapestrySources.Count > 0)
+            {
+                PortableRuntimeV2RdbTapestryBatch tapestryBatch =
+                    modelsNode.AddComponent<PortableRuntimeV2RdbTapestryBatch>();
+                tapestryBatch.Initialize(blockData.Name, passiveTapestrySources);
+            }
+#endif
 
             // Apply combiner
             if (combiner != null)
@@ -194,6 +212,14 @@ namespace DaggerfallWorkshop.Utility
                         modelsNode.transform,
                         dfUnity.Option_SetStaticFlags);
                     cgo.GetComponent<DaggerfallMesh>().SetDungeonTextures(textureTable);
+                    if (PortableRuntimeV2RK3326Profile.IsActive)
+                        cgo.AddComponent<PortableRuntimeV2StaticGeometryVisibilityTarget>();
+                    if (!isAutomapRun)
+                        PortableRuntimeV2RdbCombinedModelsArrayOwner.Attach(
+                            modelsNode.transform,
+                            blockData.Name,
+                            cgo,
+                            textureTable);
                 }
             }
 
@@ -554,12 +580,17 @@ namespace DaggerfallWorkshop.Utility
             Vector3 position,
             short nativeBlockWaterLevel)
         {
+            GameObject waterPrefab = DaggerfallUnity.Instance.Option_DungeonWaterPrefab != null
+                ? DaggerfallUnity.Instance.Option_DungeonWaterPrefab.gameObject
+                : null;
+
             // Exit if no water present or prefab not set
-            if (nativeBlockWaterLevel == 10000 || DaggerfallUnity.Instance.Option_DungeonWaterPrefab.gameObject == null)
+            if (nativeBlockWaterLevel == 10000 || waterPrefab == null)
                 return;
 
             // Instantiate water prefab to block parent
-            GameObject go = GameObjectHelper.InstantiatePrefab(DaggerfallUnity.Instance.Option_DungeonWaterPrefab.gameObject, "DungeonWater", parent.transform, position);
+            GameObject go = GameObjectHelper.InstantiatePrefab(waterPrefab, "DungeonWater", parent.transform, position);
+            PortableRuntimeV2RK3326Profile.ApplyDungeonWaterMaterial(go);
 
             // Scale water plane to RDB dimensions
             Vector3 prefabScale = DaggerfallUnity.Instance.Option_DungeonWaterPlaneSize;
@@ -594,7 +625,13 @@ namespace DaggerfallWorkshop.Utility
             ModelCombiner combiner = null,
             Transform modelsParent = null,
             Transform actionModelsParent = null,
-            bool isAutomapRun = false)
+            bool isAutomapRun = false
+#if UNITY_EDITOR
+            ,
+            List<PortableRuntimeV2RdbTapestryBatch.SourceCandidate> passiveTapestrySources = null)
+#else
+            )
+#endif
         {
             exitDoorsOut = new List<StaticDoor>();
 
@@ -643,6 +680,7 @@ namespace DaggerfallWorkshop.Utility
                         // Get GameObject
                         Transform parent = (hasAction) ? actionModelsParent : modelsParent;
                         GameObject standaloneObject = MeshReplacement.ImportCustomGameobject(modelId, parent, modelMatrix, isAutomapRun);
+                        bool stockActionModel = false;
                         if (standaloneObject == null)
                         {
                             // Special handling for dungeon exits - collider handled as a special case in DaggerfallStaticDoors startup
@@ -658,7 +696,16 @@ namespace DaggerfallWorkshop.Utility
                             // Not sure if these object ever actions, but bypass this hack if they do
                             if (modelId >= minTapestryID && modelId <= maxTapestryID && !hasAction)
                             {
-                                AddStandaloneModel(dfUnity, ref modelData, modelMatrix, modelsParent, isAutomapRun, hasAction, true);
+                                GameObject tapestry = AddStandaloneModel(
+                                    dfUnity, ref modelData, modelMatrix, modelsParent, isAutomapRun, hasAction, true);
+#if UNITY_EDITOR
+                                if (passiveTapestrySources != null && tapestry != null)
+                                {
+                                    passiveTapestrySources.Add(new PortableRuntimeV2RdbTapestryBatch.SourceCandidate(
+                                        (int)modelId,
+                                        tapestry.GetComponent<MeshRenderer>()));
+                                }
+#endif
                                 continue;
                             }
 
@@ -667,6 +714,7 @@ namespace DaggerfallWorkshop.Utility
                             {
                                 standaloneObject = AddStandaloneModel(dfUnity, ref modelData, modelMatrix, parent, isAutomapRun, hasAction);
                                 standaloneObject.GetComponent<DaggerfallMesh>().SetDungeonTextures(textureTable);
+                                stockActionModel = hasAction && !isAutomapRun;
                             }
                             else
                             {
@@ -684,7 +732,11 @@ namespace DaggerfallWorkshop.Utility
 
                         // Add action
                         if (hasAction && standaloneObject != null)
+                        {
                             AddActionModelHelper(standaloneObject, actionLinkDict, obj, ref blockData, serialize);
+                            if (stockActionModel)
+                                PortableRuntimeV2RdbActionModelVisual.TryAttach(standaloneObject, modelId);
+                        }
                     }
                 }
             }

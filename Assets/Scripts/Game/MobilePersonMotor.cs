@@ -16,6 +16,7 @@ using DaggerfallWorkshop.Utility;
 using DaggerfallWorkshop.Game.Utility;
 using DaggerfallWorkshop.Game.Entity;
 using DaggerfallWorkshop.Game.Utility.ModSupport;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop.Game
 {
@@ -55,6 +56,9 @@ namespace DaggerfallWorkshop.Game
         // References
         DaggerfallEntityBehaviour entityBehaviour;
         MobilePersonAsset mobileAsset;
+#if UNITY_EDITOR
+        MobilePersonNPC benchmarkDiagnosticsNpc;
+#endif
         public MobilePersonAsset MobileAsset
         {
             get { return mobileAsset; }
@@ -168,6 +172,9 @@ namespace DaggerfallWorkshop.Game
             // Cache references
             entityBehaviour = GetComponent<DaggerfallEntityBehaviour>();
             mobileAsset = FindMobilePersonAsset();
+#if UNITY_EDITOR
+            benchmarkDiagnosticsNpc = GetComponent<MobilePersonNPC>();
+#endif
 
             // Need to repath if floating origin ticks while in range
             FloatingOrigin.OnPositionUpdate += FloatingOrigin_OnPositionUpdate;
@@ -181,14 +188,62 @@ namespace DaggerfallWorkshop.Game
 
         private void Update()
         {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.MobileMotor,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Mobiles))
+                return;
+#endif
+#if UNITY_EDITOR
+            using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope mobileMotorTiming =
+                PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                    PortableRuntimeV2MobilePersonTiming.MotorUpdate))
+            {
+                bool diagnosticsIsGuard = benchmarkDiagnosticsNpc && benchmarkDiagnosticsNpc.IsGuard;
+                using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope guardMotorTiming =
+                    PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                        diagnosticsIsGuard
+                            ? PortableRuntimeV2MobilePersonTiming.MotorUpdateGuard
+                            : PortableRuntimeV2MobilePersonTiming.MotorUpdateNonGuard))
+                {
+                    PortableRuntimeV2MobilePersonDiagnostics.Count(
+                        PortableRuntimeV2MobilePersonCounter.MotorUpdateCalls);
+                    PortableRuntimeV2MobilePersonDiagnostics.Count(
+                        diagnosticsIsGuard
+                            ? PortableRuntimeV2MobilePersonCounter.MotorUpdateGuardCalls
+                            : PortableRuntimeV2MobilePersonCounter.MotorUpdateNonGuardCalls);
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.EntitiesAiEffects))
+            {
+                PortableRuntimeV2SourceTimings.Count(
+                    PortableRuntimeV2SourceTimingCounter.MobilePersonMotorCalls);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordCallback(
+                PortableRuntimeV2FrameWorkSubsystem.MobilePersonUpdate);
+#endif
             // Do nothing if game paused
             if (GameManager.IsGamePaused)
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.MobilePersonUpdate);
+#endif
                 return;
+            }
 
             // Do nothing if paralyzed
             if (entityBehaviour.Entity.IsParalyzed)
             {
                 mobileAsset.IsIdle = false;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.MobilePersonUpdate);
+#endif
                 return;
             }
 
@@ -210,8 +265,17 @@ namespace DaggerfallWorkshop.Game
                     triedPlayerLocation = true;
                 }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.MobilePersonUpdate);
+#endif
                 return;
             }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordMeaningfulWork(
+                PortableRuntimeV2FrameWorkSubsystem.MobilePersonUpdate);
+#endif
 
             // Go idle if near player
             distanceToPlayer = GameManager.Instance.PlayerMotor.DistanceToPlayer(transform.position);
@@ -224,8 +288,21 @@ namespace DaggerfallWorkshop.Game
             bool wantsToStop = playerStandingStill && withinIdleDistance && sheathed && !invisible && !inBeastForm;
 
             // greatly reduce # of calls to AreEnemiesNearby() by short-circuit evaluation
-            if (wantsToStop && !GameManager.Instance.AreEnemiesNearby())
-                wantsToStop = true;
+            if (wantsToStop)
+            {
+#if UNITY_EDITOR
+                using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope nearbyEnemyTiming =
+                    PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                        PortableRuntimeV2MobilePersonTiming.NearbyEnemyQuery))
+                {
+                    PortableRuntimeV2MobilePersonDiagnostics.Count(
+                        PortableRuntimeV2MobilePersonCounter.NearbyEnemyQueries);
+                    wantsToStop = !GameManager.Instance.AreEnemiesNearby();
+                }
+#else
+                wantsToStop = !GameManager.Instance.AreEnemiesNearby();
+#endif
+            }
             else
                 wantsToStop = false;
 
@@ -255,6 +332,13 @@ namespace DaggerfallWorkshop.Game
                     // Do nothing for now
                     break;
             }
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
+#if UNITY_EDITOR
+                }
+            }
+#endif
         }
 
         private void OnDestroy()
@@ -302,6 +386,14 @@ namespace DaggerfallWorkshop.Game
 
         void SeekingTile()
         {
+#if UNITY_EDITOR
+            using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope navigationDecisionTiming =
+                PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                    PortableRuntimeV2MobilePersonTiming.NavigationDecision))
+            {
+                PortableRuntimeV2MobilePersonDiagnostics.Count(
+                    PortableRuntimeV2MobilePersonCounter.NavigationDecisionCalls);
+#endif
             // Population manager will recycle this mobile if it can't find a target after several attempts
             seekCount++;
 
@@ -361,10 +453,21 @@ namespace DaggerfallWorkshop.Game
 
             // Otherwise keep marching in current direction
             SetTargetPosition();
+#if UNITY_EDITOR
+            }
+#endif
         }
 
         void MovingForward()
         {
+#if UNITY_EDITOR
+            using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope movementTiming =
+                PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                    PortableRuntimeV2MobilePersonTiming.MovementStep))
+            {
+                PortableRuntimeV2MobilePersonDiagnostics.Count(
+                    PortableRuntimeV2MobilePersonCounter.MovementStepCalls);
+#endif
             // Push mobile towards target position
             Vector3 direction = Vector3.Normalize(targetScenePosition - transform.position);
             transform.position += (direction * movementSpeed) * Time.deltaTime;
@@ -379,6 +482,9 @@ namespace DaggerfallWorkshop.Game
                 ChangeState(MobileStates.SeekingTile);
                 moveCount++;
             }
+#if UNITY_EDITOR
+            }
+#endif
         }
 
         #endregion
@@ -412,19 +518,86 @@ namespace DaggerfallWorkshop.Game
         // Check for geometry in the way (stairs,...)
         bool IsDirectionClear(MobileDirection direction)
         {
+            bool collision;
+#if UNITY_EDITOR
+            using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope directionClearTiming =
+                PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                    PortableRuntimeV2MobilePersonTiming.DirectionClearCheck))
+            {
+                PortableRuntimeV2MobilePersonDiagnostics.Count(
+                    PortableRuntimeV2MobilePersonCounter.DirectionClearChecks);
+#endif
             Vector3 tempTargetScenePosition = cityNavigation.WorldToScenePosition(cityNavigation.NavGridToWorldPosition(GetNextNavPosition(direction)));
             // Aim low to better detect stairs
             tempTargetScenePosition.y += 0.1f;
             Ray ray = new Ray(transform.position, tempTargetScenePosition - transform.position);
             // Create mask containing everything but uncorporeal layers and the layer of the mobileAsset gameObject
-            LayerMask mask = ~LayerMask.GetMask(DFULayerMasks.CorporealIgnoredLayers.Append(LayerMask.LayerToName(mobileAsset.gameObject.layer)).ToArray()); 
-            bool collision = Physics.Raycast(transform.position, tempTargetScenePosition - transform.position, Vector3.Distance(transform.position, tempTargetScenePosition), mask);
+            LayerMask mask;
+            if (PortableRuntimeV2ActorHotPathOptimizations.Enabled)
+            {
+                mask = PortableRuntimeV2ActorHotPathOptimizations
+                    .GetMobilePersonObstacleMask(mobileAsset.gameObject.layer);
+            }
+            else
+            {
+                // Preserve the exact stock expression for development A/B runs.
+                mask = ~LayerMask.GetMask(
+                    DFULayerMasks.CorporealIgnoredLayers
+                        .Append(LayerMask.LayerToName(mobileAsset.gameObject.layer))
+                        .ToArray());
+            }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsRaycasts);
+#endif
+#if UNITY_EDITOR
+            PortableRuntimeV2MobilePersonDiagnostics.Count(
+                PortableRuntimeV2MobilePersonCounter.ObstacleRaycasts);
+            using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope raycastTiming =
+                PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                    PortableRuntimeV2MobilePersonTiming.ObstacleRaycast))
+            {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                collision = !PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                    PortableRuntimeV2ToolboxFeature.NonPlayerPhysicsQueries,
+                    this,
+                    PortableRuntimeV2ToolboxLocality.Mobiles) &&
+                    Physics.Raycast(transform.position, tempTargetScenePosition - transform.position, Vector3.Distance(transform.position, tempTargetScenePosition), mask);
+#else
+                collision = Physics.Raycast(transform.position, tempTargetScenePosition - transform.position, Vector3.Distance(transform.position, tempTargetScenePosition), mask);
+#endif
+            }
+            if (collision)
+                PortableRuntimeV2MobilePersonDiagnostics.Count(
+                    PortableRuntimeV2MobilePersonCounter.ObstacleRaycastHits);
+#else
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            collision = !PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                PortableRuntimeV2ToolboxFeature.NonPlayerPhysicsQueries,
+                this,
+                PortableRuntimeV2ToolboxLocality.Mobiles) &&
+                Physics.Raycast(transform.position, tempTargetScenePosition - transform.position, Vector3.Distance(transform.position, tempTargetScenePosition), mask);
+#else
+            collision = Physics.Raycast(transform.position, tempTargetScenePosition - transform.position, Vector3.Distance(transform.position, tempTargetScenePosition), mask);
+#endif
+#endif
             // Debug.DrawRay(transform.position, tempTargetScenePosition - transform.position, collision ? Color.red : Color.green, 1f);
+#if UNITY_EDITOR
+            }
+#endif
             return !collision;
         }
 
         void SetTargetPosition()
         {
+#if UNITY_EDITOR
+            using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope destinationRefreshTiming =
+                PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                    PortableRuntimeV2MobilePersonTiming.DestinationRefresh))
+            {
+                PortableRuntimeV2MobilePersonDiagnostics.Count(
+                    PortableRuntimeV2MobilePersonCounter.DestinationRefreshCalls);
+#endif
             // Get target position on navgrid and in world
             targetNavPosition = GetNextNavPosition(currentDirection);
             targetWorldPosition = cityNavigation.NavGridToWorldPosition(targetNavPosition);
@@ -443,6 +616,9 @@ namespace DaggerfallWorkshop.Game
             // Change state to moving forwards
             ChangeState(MobileStates.MovingForward);
             seekCount = 0;
+#if UNITY_EDITOR
+            }
+#endif
         }
 
         void SetFacing(MobileDirection facing)
@@ -512,15 +688,37 @@ namespace DaggerfallWorkshop.Game
 
         int GetCurrentNavPositionWeight()
         {
+#if UNITY_EDITOR
+            using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope weightQueryTiming =
+                PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                    PortableRuntimeV2MobilePersonTiming.NavigationWeightQuery))
+            {
+                PortableRuntimeV2MobilePersonDiagnostics.Count(
+                    PortableRuntimeV2MobilePersonCounter.NavigationWeightQueries);
+#endif
             // Must have a current position on navgrid
             if (!cityNavigation || currentNavPosition.X == -1 || currentNavPosition.Y == -1)
                 return 0;
 
-            return cityNavigation.GetNavGridWeightLocal(currentNavPosition);
+            int result = cityNavigation.GetNavGridWeightLocal(currentNavPosition);
+#if UNITY_EDITOR
+            return result;
+            }
+#else
+            return result;
+#endif
         }
 
         int GetNextNavPositionWeight(MobileDirection direction)
         {
+#if UNITY_EDITOR
+            using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope weightQueryTiming =
+                PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                    PortableRuntimeV2MobilePersonTiming.NavigationWeightQuery))
+            {
+                PortableRuntimeV2MobilePersonDiagnostics.Count(
+                    PortableRuntimeV2MobilePersonCounter.NavigationWeightQueries);
+#endif
             // Must have a current position on navgrid
             if (!cityNavigation || currentNavPosition.X == -1 || currentNavPosition.Y == -1)
                 return 0;
@@ -530,7 +728,13 @@ namespace DaggerfallWorkshop.Game
             if (cityNavigation.HasFlags(nextPosition, CityNavigation.TileFlags.Occupied))
                 return 0;
 
-            return cityNavigation.GetNavGridWeightLocal(nextPosition);
+            int result = cityNavigation.GetNavGridWeightLocal(nextPosition);
+#if UNITY_EDITOR
+            return result;
+            }
+#else
+            return result;
+#endif
         }
 
         #endregion

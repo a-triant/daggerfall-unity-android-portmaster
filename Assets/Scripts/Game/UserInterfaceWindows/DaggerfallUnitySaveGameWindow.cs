@@ -150,7 +150,13 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             savesList.RowsDisplayed = 16;
             savesList.OnScroll += SavesList_OnScroll;
             savesList.OnSelectItem += SavesList_OnSelectItem;
+            savesList.OnUseSelectedItem += SavesList_OnUseSelectedItem;
             savesList.OnMouseDoubleClick += SaveLoadEventHandler;
+            // Controller A is a single click: a press on the highlighted row has
+            // to open that save, and the list must take the arrow keys even when
+            // the pointer is not hovering it.
+            savesList.UseSelectedOnSameClick = true;
+            savesList.AlwaysAcceptKeyboardInput = true;
             savesPanel.Components.Add(savesList);
 
             // Save scroller
@@ -300,6 +306,18 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         {
             base.OnPop();
 
+            // This window is created fresh for every open (UIWindowFactory),
+            // and the decoded save screenshot - a 640x480 JPG, about 1.2 MB -
+            // is referenced only by this panel. Releasing it here is what stops
+            // every save/load cycle from leaving one more screenshot behind for
+            // the rest of the session. OnPop only runs when the window leaves
+            // the stack; a window pushed on top calls OnPop on nothing and the
+            // panel keeps its screenshot until this window is popped.
+            if (screenshotPanel != null && screenshotPanel.BackgroundTexture)
+                UnityEngine.Object.Destroy(screenshotPanel.BackgroundTexture);
+            if (screenshotPanel != null)
+                screenshotPanel.BackgroundTexture = null;
+
             // Restore previous IME composition mode
             Input.imeCompositionMode = prevIME;
         }
@@ -307,6 +325,12 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         public override void Update()
         {
             base.Update();
+
+            // Keep the scroller honest about how many rows are actually shown.
+            // DisplayUnits used to be frozen at 16 while the list clamps itself
+            // down for the device text scale, so the bar hid itself and its own
+            // clamp was written back into the list, pinning the view.
+            savesScroller.Reset(savesList.RowsDisplayed, savesList.Count, savesList.ScrollIndex);
 
             if (Input.GetKeyDown(KeyCode.Return) || TouchscreenKeyboardManager.SubmittedInput)
                 SaveLoadEventHandler(null, Vector2.zero);
@@ -374,6 +398,11 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             // Clear info if no save selected
             if (saveNameTextBox.Text.Length == 0 || savesList.SelectedIndex < 0)
             {
+                // The panel owns the decoded screenshot. Dropping the reference
+                // without destroying it kept a 640x480 JPG decode (about 1.2 MB)
+                // alive for every open that ran before a row was selected.
+                if (screenshotPanel.BackgroundTexture)
+                    UnityEngine.Object.Destroy(screenshotPanel.BackgroundTexture);
                 screenshotPanel.BackgroundTexture = null;
                 saveVersionLabel.Text = string.Empty;
                 saveFolderLabel.Text = string.Empty;
@@ -528,7 +557,11 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
         protected virtual void SavesScroller_OnScroll()
         {
-            savesList.ScrollIndex = savesScroller.ScrollIndex;
+            // Only the thumb drags the view. A plain ScrollIndex write from the
+            // list must not be clamped back through the bar, which is what used
+            // to pin the list short of the rows it was showing.
+            if (savesScroller.DraggingThumb)
+                savesList.ScrollIndex = savesScroller.ScrollIndex;
         }
 
         protected virtual void SavesList_OnScroll()
@@ -550,10 +583,28 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             }
         }
 
+        /// <summary>
+        /// Controller A on a row of the save list. In Load mode that row is the
+        /// save to open, so it loads straight away instead of requiring the
+        /// player to walk the cursor to the Load button; d-pad selection plus A
+        /// is the whole interaction. In Save mode the row only fills the name
+        /// box, which is the existing behaviour and stays untouched.
+        /// </summary>
+        protected virtual void SavesList_OnUseSelectedItem()
+        {
+            SavesList_OnSelectItem();
+            if (mode == Modes.LoadGame && savesList.SelectedIndex >= 0)
+                SaveLoadEventHandler(null, Vector2.zero);
+        }
+
         protected virtual void SavesList_OnSelectItem()
         {
             saveNameTextBox.Text = savesList.SelectedItem;
             UpdateSelectedSaveInfo();
+            // Follow the selection with the view: SelectIndex and SelectNext
+            // only bump the scroll by one row, so a jump or the last row would
+            // otherwise sit outside the visible area.
+            savesList.ScrollToSelected();
         }
 
         protected virtual void RenameSaveButton_OnMouseClick(BaseScreenComponent sender, Vector2 position)

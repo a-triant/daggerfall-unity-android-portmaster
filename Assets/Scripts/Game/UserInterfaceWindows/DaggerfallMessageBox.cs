@@ -13,6 +13,7 @@ using System;
 using System.Collections.Generic;
 using DaggerfallConnect.Arena2;
 using DaggerfallWorkshop.Game.UserInterface;
+using DaggerfallWorkshop.PortableRuntimeV2;
 using DaggerfallWorkshop.Utility;
 using DaggerfallWorkshop.Utility.AssetInjection;
 using UnityEngine;
@@ -239,7 +240,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
             label.HorizontalAlignment = HorizontalAlignment.Center;
             label.VerticalAlignment = VerticalAlignment.Middle;
-            label.TextScale = TextScale;
+            label.TextScale = TextScale * PortableRuntimeV2TextScale.Factor;
             messagePanel.Components.Add(label);
 
             buttonPanel.HorizontalAlignment = HorizontalAlignment.Center;

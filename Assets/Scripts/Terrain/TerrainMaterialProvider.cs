@@ -91,6 +91,13 @@ namespace DaggerfallWorkshop
         {
             get
             {
+                if (PortableRuntimeV2RK3326Profile.IsActive &&
+                    TilemapTextureArrayTerrainMaterialProvider.IsSupported &&
+                    PortableRuntimeV2RK3326Profile.IsTerrainShaderAvailable)
+                {
+                    return new RK3326TerrainMaterialProvider();
+                }
+
                 if (TilemapTextureArrayTerrainMaterialProvider.IsSupported)
                     return new TilemapTextureArrayTerrainMaterialProvider();
                 else
@@ -199,6 +206,47 @@ namespace DaggerfallWorkshop
                 dst.EnableKeyword(keyword);
             else
                 dst.DisableKeyword(keyword);
+        }
+    }
+
+    /// <summary>
+    /// RK3326 terrain path. It keeps Daggerfall albedo and tile selection while
+    /// avoiding terrain normal, parallax, and metallic texture arrays.
+    /// </summary>
+    internal sealed class RK3326TerrainMaterialProvider : TerrainMaterialProvider
+    {
+        private readonly Shader shader = PortableRuntimeV2RK3326Profile.GetTerrainShader();
+
+        public override Material CreateMaterial()
+        {
+            if (shader == null)
+                return new TilemapTextureArrayTerrainMaterialProvider().CreateMaterial();
+
+            return new Material(shader);
+        }
+
+        public override void PromoteMaterial(DaggerfallTerrain daggerfallTerrain, TerrainMaterialData terrainMaterialData)
+        {
+            Material tileMaterial = DaggerfallUnity.Instance.MaterialReader.GetTerrainTextureArrayMaterial(
+                GetGroundArchive(terrainMaterialData.WorldClimate), true);
+
+            if (tileMaterial == null || tileMaterial.GetTexture(TileTexArrUniforms.TileTexArr) == null)
+            {
+                // Fail back to the established textured terrain material if
+                // source albedo data is unavailable.
+                new TilemapTextureArrayTerrainMaterialProvider().PromoteMaterial(
+                    daggerfallTerrain,
+                    terrainMaterialData);
+                return;
+            }
+
+            terrainMaterialData.Material.SetTexture(
+                TileTexArrUniforms.TileTexArr,
+                tileMaterial.GetTexture(TileTexArrUniforms.TileTexArr));
+            terrainMaterialData.Material.SetTexture(
+                TileUniforms.TilemapTex,
+                terrainMaterialData.TileMapTexture);
+            terrainMaterialData.Material.SetInt(TileUniforms.TilemapDim, MapsFile.WorldMapTileDim);
         }
     }
 }

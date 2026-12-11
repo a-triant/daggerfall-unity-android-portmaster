@@ -35,6 +35,18 @@ namespace DaggerfallWorkshop
 
         void FixedUpdate()
         {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.ActionCollision,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Actions))
+                return;
+#endif
+#if UNITY_EDITOR
+            using DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.Scope fixedUpdateAttributionTiming =
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.BeginScope(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.DaggerfallActionCollision);
+#endif
 
             if ((timer += Time.deltaTime) < Timeout)
                 return;
@@ -42,6 +54,12 @@ namespace DaggerfallWorkshop
                 return;
 
             //only trigger collision when player has actively moved
+#if UNITY_EDITOR
+            if (!DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution
+                .ShouldSuppressMeaningfulWork(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.DaggerfallActionCollision))
+            {
+#endif
             if (InputManager.Instance.HasAction(InputManager.Actions.MoveForwards)
                 || InputManager.Instance.HasAction(InputManager.Actions.MoveBackwards)
                 || InputManager.Instance.HasAction(InputManager.Actions.MoveLeft)
@@ -51,6 +69,9 @@ namespace DaggerfallWorkshop
                     thisAction.Receive(GameManager.Instance.PlayerObject, CollisionType);
                     timer = 0;
                 }
+#if UNITY_EDITOR
+            }
+#endif
 
             Colliding = false;
             CollisionType = DaggerfallAction.TriggerTypes.None;

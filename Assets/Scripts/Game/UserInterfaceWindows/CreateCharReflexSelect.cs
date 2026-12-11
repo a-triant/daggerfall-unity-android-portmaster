@@ -31,6 +31,9 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
     {
         const string nativeImgName = "CHAR05I0.IMG";
         const int strPlayerReflexesDetermine = 307;
+        const float infoTextScaleSDF = 1.57f;
+        const float infoTextScaleClassic = 1.31f;
+        const float parchmentBottomLimit = 136f;
 
         Texture2D nativeTexture;
 
@@ -66,6 +69,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             // Setup info text
             MultiFormatTextLabel infoText = new MultiFormatTextLabel();
             infoPanel.Components.Add(infoText);
+            infoText.TextScale = DaggerfallUI.DefaultFont.IsSDFCapable ? infoTextScaleSDF : infoTextScaleClassic;
             infoText.SetText(DaggerfallUnity.Instance.TextProvider.GetRSCTokens(strPlayerReflexesDetermine));
             infoText.HorizontalAlignment = HorizontalAlignment.Center;
             infoText.VerticalAlignment = VerticalAlignment.Middle;
@@ -84,6 +88,9 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
                 height = (float)Math.Ceiling(height / 22) * 22;
             else
                 height = minimum;
+
+            // Keep the parchment above the baked REFLEXES plaque at y=137.
+            height = Mathf.Min(height, parchmentBottomLimit - infoPanel.Position.y);
 
             infoPanel.Size = new Vector2(width, height);
 

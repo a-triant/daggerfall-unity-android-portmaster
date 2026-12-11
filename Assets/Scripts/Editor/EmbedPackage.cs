@@ -27,6 +27,9 @@ namespace UnityEditor.Extensions
         private static bool EmbedPackageValidation()
         {
             var path = GetSelectionPath();
+            if (string.IsNullOrEmpty(path))
+                return false;
+
             var folder = System.IO.Path.GetDirectoryName(path);
 
             // We only deal with direct folders under Packages/

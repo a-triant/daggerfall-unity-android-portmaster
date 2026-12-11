@@ -122,6 +122,10 @@ namespace DaggerfallWorkshop
 
         private void Open(float duration, bool ignoreLocks = false, bool activatedByPlayer = false)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyRootCulling
+                .SuspendForWorldMutation(Mathf.Max(0f, duration));
+#endif
             //// Tween rotation
             //Hashtable rotateParams = __ExternalAssets.iTween.Hash(
             //    "rotation", startingRotation.eulerAngles + new Vector3(0, OpenAngle, 0),
@@ -165,6 +169,10 @@ namespace DaggerfallWorkshop
             if (IsClosed)
                 return;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyRootCulling
+                .SuspendForWorldMutation(Mathf.Max(0f, duration));
+#endif
             // Tween rotation
             Hashtable rotateParams = __ExternalAssets.iTween.Hash(
                 "rotation", startingRotation.eulerAngles,

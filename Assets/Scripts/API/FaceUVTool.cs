@@ -11,6 +11,7 @@
 
 #region Using Statements
 using System;
+using System.Runtime.CompilerServices;
 using DaggerfallConnect.InternalTypes;
 #endregion
 
@@ -93,25 +94,31 @@ namespace DaggerfallConnect.Utility
             Vector3 P1 = new Vector3(faceVertsIn[1].x, faceVertsIn[1].y, faceVertsIn[1].z);
             Vector3 P2 = new Vector3(faceVertsIn[2].x, faceVertsIn[2].y, faceVertsIn[2].z);
 
-            // Create coplanar vectors from p1->p0 and p2->p0
-            Vector3 V0 = P1 - P0;
-            Vector3 V1 = P2 - P0;
+            // Create coplanar vectors from p1->p0 and p2->p0. Keep every
+            // floating-point operation in the projection basis explicit so a
+            // compiler cannot fuse a multiply with a neighbouring addition.
+            Vector3 V0 = SubtractVector3Deterministic(P1, P0);
+            Vector3 V1 = SubtractVector3Deterministic(P2, P0);
 
             // Orthogonalize V1
-            V1 = V1 - (V0 * (V1.DotProduct(V0) / (V0.DotProduct(V0))));
+            double v1DotV0 = DotProductDeterministic(V1, V0);
+            double v0DotV0 = DotProductDeterministic(V0, V0);
+            double orthogonalizationScale = DivideDouble(v1DotV0, v0DotV0);
+            Vector3 orthogonalComponent = MultiplyVector3Deterministic(V0, orthogonalizationScale);
+            V1 = SubtractVector3Deterministic(V1, orthogonalComponent);
 
             // Normalize both vectors
-            V0.Normalize();
-            V1.Normalize();
+            V0 = NormalizeVector3Deterministic(V0);
+            V1 = NormalizeVector3Deterministic(V1);
 
             // Compute first three vertices in 2D space
             DF2DPoint p0, p1, p2;
-            p0.x = (Int32)P0.DotProduct(V0);
-            p0.y = (Int32)P0.DotProduct(V1);
-            p1.x = (Int32)P1.DotProduct(V0);
-            p1.y = (Int32)P1.DotProduct(V1);
-            p2.x = (Int32)P2.DotProduct(V0);
-            p2.y = (Int32)P2.DotProduct(V1);
+            p0.x = (Int32)DotProductDeterministic(P0, V0);
+            p0.y = (Int32)DotProductDeterministic(P0, V1);
+            p1.x = (Int32)DotProductDeterministic(P1, V0);
+            p1.y = (Int32)DotProductDeterministic(P1, V1);
+            p2.x = (Int32)DotProductDeterministic(P2, V0);
+            p2.y = (Int32)DotProductDeterministic(P2, V1);
 
             // Initialise the params struct
             df3duvparams_lt Params = new df3duvparams_lt();
@@ -168,10 +175,10 @@ namespace DaggerfallConnect.Utility
                     // Use generated matrix to calculate UV value from 2D point
                     DF2DPoint pn;
                     Vector3 PN = new Vector3(faceVertsIn[point].x, faceVertsIn[point].y, faceVertsIn[point].z);
-                    pn.x = (Int32)PN.DotProduct(V0);
-                    pn.y = (Int32)PN.DotProduct(V1);
-                    u = (Int32)((pn.x * Matrix.UA) + (pn.y * Matrix.UB) + Matrix.UD);
-                    v = (Int32)((pn.x * Matrix.VA) + (pn.y * Matrix.VB) + Matrix.VD);
+                    pn.x = (Int32)DotProductDeterministic(PN, V0);
+                    pn.y = (Int32)DotProductDeterministic(PN, V1);
+                    u = (Int32)EvaluateMatrixCoordinate(pn.x, pn.y, Matrix.UA, Matrix.UB, Matrix.UD);
+                    v = (Int32)EvaluateMatrixCoordinate(pn.x, pn.y, Matrix.VA, Matrix.VB, Matrix.VD);
                 }
                 else if (point == 0)
                 {
@@ -229,9 +236,17 @@ namespace DaggerfallConnect.Utility
             float[] Zi = new float[3];
 
             /* Compute the determinant of the coefficient matrix */
-            determinant = param.X[0] * param.Y[1] + param.Y[0] * param.X[2] +
-            param.X[1] * param.Y[2] - param.Y[1] * param.X[2] -
-            param.Y[0] * param.X[1] - param.X[0] * param.Y[2];
+            determinant = (float)SubtractDouble(
+                SubtractDouble(
+                    SubtractDouble(
+                        AddDouble(
+                            AddDouble(
+                                MultiplyDouble(param.X[0], param.Y[1]),
+                                MultiplyDouble(param.Y[0], param.X[2])),
+                            MultiplyDouble(param.X[1], param.Y[2])),
+                        MultiplyDouble(param.Y[1], param.X[2])),
+                    MultiplyDouble(param.Y[0], param.X[1])),
+                MultiplyDouble(param.X[0], param.Y[2]));
 
             /* Check for a singular matrix indicating no valid solution */
             if (determinant == 0)
@@ -240,30 +255,143 @@ namespace DaggerfallConnect.Utility
             }
 
             /* Compute parameters of the the inverted XYZ matrix */
-            Xi[0] = (param.Y[1] - param.Y[2]) / determinant;
-            Xi[1] = (-param.X[1] + param.X[2]) / determinant;
-            Xi[2] = (param.X[1] * param.Y[2] - param.X[2] * param.Y[1]) / determinant;
+            Xi[0] = (float)DivideDouble(SubtractDouble(param.Y[1], param.Y[2]), determinant);
+            Xi[1] = (float)DivideDouble(SubtractDouble(param.X[2], param.X[1]), determinant);
+            Xi[2] = (float)DivideDouble(
+                SubtractDouble(
+                    MultiplyDouble(param.X[1], param.Y[2]),
+                    MultiplyDouble(param.X[2], param.Y[1])),
+                determinant);
 
-            Yi[0] = (-param.Y[0] + param.Y[2]) / determinant;
-            Yi[1] = (param.X[0] - param.X[2]) / determinant;
-            Yi[2] = (-param.X[0] * param.Y[2] + param.X[2] * param.Y[0]) / determinant;
+            Yi[0] = (float)DivideDouble(SubtractDouble(param.Y[2], param.Y[0]), determinant);
+            Yi[1] = (float)DivideDouble(SubtractDouble(param.X[0], param.X[2]), determinant);
+            Yi[2] = (float)DivideDouble(
+                AddDouble(
+                    -MultiplyDouble(param.X[0], param.Y[2]),
+                    MultiplyDouble(param.X[2], param.Y[0])),
+                determinant);
 
-            Zi[0] = (param.Y[0] - param.Y[1]) / determinant;
-            Zi[1] = (-param.X[0] + param.X[1]) / determinant;
-            Zi[2] = (param.X[0] * param.Y[1] - param.X[1] * param.Y[0]) / determinant;
+            Zi[0] = (float)DivideDouble(SubtractDouble(param.Y[0], param.Y[1]), determinant);
+            Zi[1] = (float)DivideDouble(SubtractDouble(param.X[1], param.X[0]), determinant);
+            Zi[2] = (float)DivideDouble(
+                SubtractDouble(
+                    MultiplyDouble(param.X[0], param.Y[1]),
+                    MultiplyDouble(param.X[1], param.Y[0])),
+                determinant);
 
             /* Compute the UV conversion parameters */
-            matrix.UA = (param.U[0] * Xi[0] + param.U[1] * Yi[0] + param.U[2] * Zi[0]);
-            matrix.UB = (param.U[0] * Xi[1] + param.U[1] * Yi[1] + param.U[2] * Zi[1]);
+            matrix.UA = (float)AddDouble(
+                AddDouble(
+                    MultiplyDouble(param.U[0], Xi[0]),
+                    MultiplyDouble(param.U[1], Yi[0])),
+                MultiplyDouble(param.U[2], Zi[0]));
+            matrix.UB = (float)AddDouble(
+                AddDouble(
+                    MultiplyDouble(param.U[0], Xi[1]),
+                    MultiplyDouble(param.U[1], Yi[1])),
+                MultiplyDouble(param.U[2], Zi[1]));
             matrix.UC = (float)0.0;
-            matrix.UD = (param.U[0] * Xi[2] + param.U[1] * Yi[2] + param.U[2] * Zi[2]); ;
+            matrix.UD = (float)AddDouble(
+                AddDouble(
+                    MultiplyDouble(param.U[0], Xi[2]),
+                    MultiplyDouble(param.U[1], Yi[2])),
+                MultiplyDouble(param.U[2], Zi[2]));
 
-            matrix.VA = (param.V[0] * Xi[0] + param.V[1] * Yi[0] + param.V[2] * Zi[0]);
-            matrix.VB = (param.V[0] * Xi[1] + param.V[1] * Yi[1] + param.V[2] * Zi[1]);
+            matrix.VA = (float)AddDouble(
+                AddDouble(
+                    MultiplyDouble(param.V[0], Xi[0]),
+                    MultiplyDouble(param.V[1], Yi[0])),
+                MultiplyDouble(param.V[2], Zi[0]));
+            matrix.VB = (float)AddDouble(
+                AddDouble(
+                    MultiplyDouble(param.V[0], Xi[1]),
+                    MultiplyDouble(param.V[1], Yi[1])),
+                MultiplyDouble(param.V[2], Zi[1]));
             matrix.VC = (float)0.0;
-            matrix.VD = (param.V[0] * Xi[2] + param.V[1] * Yi[2] + param.V[2] * Zi[2]);
+            matrix.VD = (float)AddDouble(
+                AddDouble(
+                    MultiplyDouble(param.V[0], Xi[2]),
+                    MultiplyDouble(param.V[1], Yi[2])),
+                MultiplyDouble(param.V[2], Zi[2]));
 
             return true;
+        }
+
+        // Each scalar operation is an explicit binary64 rounding boundary. This is
+        // used for basis projection, matrix solving, and the final affine UV value.
+        // Matrix coefficients retain their existing binary32 assignment rounding;
+        // casts to Int32 retain truncation toward zero.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static double AddDouble(double left, double right)
+        {
+            return left + right;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static double SubtractDouble(double left, double right)
+        {
+            return left - right;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static double MultiplyDouble(double left, double right)
+        {
+            return left * right;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static double DivideDouble(double left, double right)
+        {
+            return left / right;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static double SquareRootDouble(double value)
+        {
+            return Math.Sqrt(value);
+        }
+
+        private static Vector3 SubtractVector3Deterministic(Vector3 left, Vector3 right)
+        {
+            return new Vector3(
+                SubtractDouble(left.X, right.X),
+                SubtractDouble(left.Y, right.Y),
+                SubtractDouble(left.Z, right.Z));
+        }
+
+        private static Vector3 MultiplyVector3Deterministic(Vector3 vector, double scalar)
+        {
+            return new Vector3(
+                MultiplyDouble(vector.X, scalar),
+                MultiplyDouble(vector.Y, scalar),
+                MultiplyDouble(vector.Z, scalar));
+        }
+
+        private static double DotProductDeterministic(Vector3 left, Vector3 right)
+        {
+            double xProduct = MultiplyDouble(left.X, right.X);
+            double yProduct = MultiplyDouble(left.Y, right.Y);
+            double xySum = AddDouble(xProduct, yProduct);
+            double zProduct = MultiplyDouble(left.Z, right.Z);
+            return AddDouble(xySum, zProduct);
+        }
+
+        private static Vector3 NormalizeVector3Deterministic(Vector3 vector)
+        {
+            double magnitudeSquared = DotProductDeterministic(vector, vector);
+            double magnitude = SquareRootDouble(magnitudeSquared);
+            if (magnitude == 0)
+                throw new DivideByZeroException("Cannot normalize a zero-length vector.");
+
+            double inverseMagnitude = DivideDouble(1.0, magnitude);
+            return MultiplyVector3Deterministic(vector, inverseMagnitude);
+        }
+
+        private static double EvaluateMatrixCoordinate(int x, int y, float axisX, float axisY, float offset)
+        {
+            double result = MultiplyDouble(x, axisX);
+            result = AddDouble(result, MultiplyDouble(y, axisY));
+            return AddDouble(result, offset);
         }
         /*===========================================================================
          *		End of Function l_ComputeDFUVMatrixXY()

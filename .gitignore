@@ -58,3 +58,31 @@ Assets/Resources/PerformanceTestRunInfo.json
 Assets/Resources/PerformanceTestRunInfo.json.meta
 Assets/Resources/PerformanceTestRunSettings.json
 Assets/Resources/PerformanceTestRunSettings.json.meta
+# Generated Portable Runtime V2 cook output, diagnostics and
+# experiment captures. Never commit these; they run to gigabytes.
+/Assets/Resources/PortableRuntimeV2/
+/Assets/Resources/PortableRuntimeV2.meta
+/Assets/PortableRuntimeV2/
+/Assets/PortableRuntimeV2.meta
+/Assets/PortableRuntimeV2CookStaging/
+/Assets/PortableRuntimeV2CookStaging.meta
+/Assets/PortableRuntimeV2Diagnostics/
+/Assets/PortableRuntimeV2Diagnostics.meta
+/Assets/Plugins/Roslyn/
+/Assets/Plugins/Roslyn.meta
+/Assets/Editor/PortableRuntimeV2/Experiments/
+/Assets/Editor/PortableRuntimeV2/GlobalAtlasAudit/
+/Assets/Screenshots/
+/RuntimeValidation_Phase4/
+/RuntimeValidation_HLOD/
+/*.png
+/*.bin
+/Usersa_*
+
+# Generated cooked runtime, experiment workspace, large local reports and
+# generated solution files (gigabyte-scale; never part of a source commit).
+/Assets/StreamingAssets/PortableRuntimeV2/
+/Assets/StreamingAssets/PortableRuntimeV2.meta
+/Experiments/
+/reports/
+/*.slnx

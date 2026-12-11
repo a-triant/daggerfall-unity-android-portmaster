@@ -13,6 +13,7 @@ using UnityEngine;
 using System;
 using System.Linq;
 using System.Collections.Generic;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop.Game.UserInterface
 {
@@ -112,6 +113,17 @@ namespace DaggerfallWorkshop.Game.UserInterface
         {
             get { return scrollIndex; }
             set { scrollIndex = value; }
+        }
+
+        /// <summary>
+        /// Row the pointer hovers, or -1. Exposed for diagnostics: the visible
+        /// highlight follows this, while SelectedIndex remains the owner's
+        /// logical selection, and telling the two apart is what separates "the
+        /// selection was lost" from "only the hover was cleared".
+        /// </summary>
+        public int HighlightedIndex
+        {
+            get { return highlightedIndex; }
         }
 
         /// <summary>
@@ -245,6 +257,23 @@ namespace DaggerfallWorkshop.Game.UserInterface
         }
 
         /// <summary>
+        /// Height of one row in list coordinates, including the device text
+        /// factor. Row hit-testing and the visible-row count must use the same
+        /// height the labels actually draw at, otherwise a click lands one row
+        /// off as soon as the text is scaled up.
+        /// </summary>
+        int RowHeightPixels
+        {
+            get
+            {
+                if (font == null)
+                    return 1;
+                int height = (int)(font.GlyphHeight * Scale.y * PortableRuntimeV2TextScale.Factor);
+                return height > 0 ? height : 1;
+            }
+        }
+
+        /// <summary>
         /// set vertical scroll mode to either character wise or pixel wise
         /// </summary>
         public VerticalScrollModes VerticalScrollMode
@@ -268,6 +297,13 @@ namespace DaggerfallWorkshop.Game.UserInterface
         /// </summary>
         public bool AlwaysAcceptKeyboardInput { get; set; }
 
+        /// <summary>
+        /// When true, a click on the row that is already selected activates it.
+        /// Controller A is delivered as one left click, so without this a press
+        /// on the highlighted row of a list only re-selects it.
+        /// </summary>
+        public bool UseSelectedOnSameClick { get; set; }
+
         #endregion
 
         #region Constructors
@@ -282,6 +318,28 @@ namespace DaggerfallWorkshop.Game.UserInterface
         public override void Update()
         {
             base.Update();
+
+            // Rows are laid out in the same local units the labels use, while
+            // SetRowsDisplayedByHeight() measures in pixels, and windows that
+            // never call it keep the default of nine rows. With the device text
+            // factor rows are taller, so a stale count draws past the bottom of
+            // the list - visible on the class-select parchment at 1.4. Clamp it
+            // to what the component height really holds; the same number drives
+            // SelectNext and the scroll methods, so scrolling stays in step.
+            //
+            // This lives in Update, not Draw: Draw is one of the two owner
+            // methods pinned by the UI hook, and its bytes must stay identical
+            // to the registered owner binary (family 232 was rejected by
+            // dfu_phase161e0_exact_family_qualification for exactly that).
+            if (listItems.Count > 0)
+            {
+                int rowUnit = listItems[0].textLabel.TextHeight + rowSpacing;
+                int fits = rowUnit > 0 ? (int)(Size.y / rowUnit) : rowsDisplayed;
+                if (fits < 1)
+                    fits = 1;
+                if (fits < rowsDisplayed)
+                    rowsDisplayed = fits;
+            }
 
             if (MouseOverComponent || AlwaysAcceptKeyboardInput)
             {
@@ -431,7 +489,7 @@ namespace DaggerfallWorkshop.Game.UserInterface
             highlightedIndex = -1;
             if (verticalScrollMode == VerticalScrollModes.EntryWise)
             {
-                int row = (y / ((int)(font.GlyphHeight * Scale.y) + rowSpacing));
+                int row = (y / (RowHeightPixels + rowSpacing));
                 int index = scrollIndex + row;
                 if (index >= 0 && index < Count)
                 {
@@ -473,7 +531,7 @@ namespace DaggerfallWorkshop.Game.UserInterface
 
             if (verticalScrollMode == VerticalScrollModes.EntryWise)
             {
-                int row = (int)(clickPosition.y / ((int)(font.GlyphHeight * Scale.y) + rowSpacing));
+                int row = (int)(clickPosition.y / (RowHeightPixels + rowSpacing));
                 int index = scrollIndex + row;
                 if (index >= 0 && index < Count && listItems[index].Enabled)
                 {
@@ -499,8 +557,15 @@ namespace DaggerfallWorkshop.Game.UserInterface
 
             if (selected > -1)
             {
+                bool alreadySelected = selected == selectedIndex;
                 selectedIndex = selected;
                 RaiseOnSelectItemEvent();
+                // Controller A arrives as a single left click, and a row that is
+                // already selected would otherwise swallow that press: the only
+                // activation paths are a double click and a hover-gated Return.
+                // Windows that want one press to mean "open this row" opt in.
+                if (alreadySelected && UseSelectedOnSameClick)
+                    UseSelectedItem();
             }
         }
 
@@ -560,7 +625,9 @@ namespace DaggerfallWorkshop.Game.UserInterface
             textLabel.Font = font;
             textLabel.MaxCharacters = maxCharacters;
             textLabel.Text = text;
-            textLabel.TextScale = textScale;
+            // Device text factor: rows grow with the label, and the row maths
+            // below uses the same effective height (RowHeightPixels).
+            textLabel.TextScale = textScale * PortableRuntimeV2TextScale.Factor;
             textLabel.WrapText = wrapTextItems;
             textLabel.WrapWords = wrapWords;
 
@@ -778,7 +845,10 @@ namespace DaggerfallWorkshop.Game.UserInterface
         public void ScrollToSelected()
         {
             scrollIndex = selectedIndex;
-            scrollIndex = Mathf.Clamp(scrollIndex, 0, (listItems.Count - 1) - (rowsDisplayed - 1));
+            int maxIndex = (listItems.Count - 1) - (rowsDisplayed - 1);
+            if (maxIndex < 0)
+                maxIndex = 0;
+            scrollIndex = Mathf.Clamp(scrollIndex, 0, maxIndex);
             RaiseOnScrollEvent();
         }
 
@@ -816,7 +886,7 @@ namespace DaggerfallWorkshop.Game.UserInterface
             if (Count == 0)
                 return;
 
-            rowsDisplayed = (int)(Size.y / (int)(font.GlyphHeight * Scale.y)) - 1;
+            rowsDisplayed = (int)(Size.y / RowHeightPixels) - 1;
         }
 
         public int FindIndex(string text)

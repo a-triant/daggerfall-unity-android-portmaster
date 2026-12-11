@@ -22,8 +22,58 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
     {
         const int toolTipDelay = 1; // delay in seconds before button tooltips are shown        
 
-        const float minTextScaleNameplates = 1.4f; // minimum text scale for nameplates
+        static readonly float minTextScaleNameplates = ReadMinTextScaleNameplates(); // minimum text scale for nameplates
         const float textScaleNameplates = 60.0f; // text scale factor to specify how large in general nameplates' text is rendered (text size is also affected by zoom level)
+
+        /// <summary>
+        /// Minimum exterior-automap nameplate scale. The stock 1.4 leaves the
+        /// building labels small on the 640x480 panel; 1.75 matches the travel
+        /// map header step. DFU_EXTERIOR_AUTOMAP_LABEL_MIN_SCALE overrides it
+        /// without a rebuild.
+        /// </summary>
+        static float ReadMinTextScaleNameplates()
+        {
+            const float DefaultScale = 1.75f;
+            try
+            {
+                string value = System.Environment.GetEnvironmentVariable(
+                    "DFU_EXTERIOR_AUTOMAP_LABEL_MIN_SCALE");
+                float scale;
+                if (!string.IsNullOrEmpty(value) &&
+                    float.TryParse(value, System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out scale))
+                    return System.Math.Max(1f, System.Math.Min(3f, scale));
+            }
+            catch
+            {
+            }
+            return DefaultScale;
+        }
+
+        /// <summary>
+        /// Multiplier for the zoom-dependent exterior nameplate scale. At the
+        /// default zoom the computed scale is well above the minimum, so the
+        /// minimum alone never enlarges the labels. DFU_EXTERIOR_AUTOMAP_LABEL_SCALE
+        /// overrides it without a rebuild.
+        /// </summary>
+        static float ReadNameplateScaleMultiplier()
+        {
+            const float DefaultScale = 1.2f;
+            try
+            {
+                string value = System.Environment.GetEnvironmentVariable(
+                    "DFU_EXTERIOR_AUTOMAP_LABEL_SCALE");
+                float scale;
+                if (!string.IsNullOrEmpty(value) &&
+                    float.TryParse(value, System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out scale))
+                    return System.Math.Max(1f, System.Math.Min(2f, scale));
+            }
+            catch
+            {
+            }
+            return DefaultScale;
+        }
 
         const float scrollLeftRightSpeed = 100.0f; // left mouse on button arrow left/right makes geometry move with this speed
         const float scrollUpDownSpeed = 100.0f; // left mouse on button arrow up/down makes geometry move with this speed
@@ -862,7 +912,9 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
                 float posX = exteriorAutomap.buildingNameplates[i].anchorPoint.x - exteriorAutomap.LocationWidth * exteriorAutomap.BlockSizeWidth * 0.5f;
                 float posY = exteriorAutomap.buildingNameplates[i].anchorPoint.y - exteriorAutomap.LocationHeight * exteriorAutomap.BlockSizeHeight * 0.5f;
                 Vector3 transformedPosition = exteriorAutomap.CameraExteriorAutomap.WorldToScreenPoint(new Vector3(posX, 0, posY));
-                exteriorAutomap.buildingNameplates[i].textLabel.TextScale = Math.Max(minTextScaleNameplates, textScaleNameplates / cameraExteriorAutomap.orthographicSize * dummyPanelAutomap.LocalScale.x);
+                float nameplateScale = textScaleNameplates / cameraExteriorAutomap.orthographicSize * dummyPanelAutomap.LocalScale.x;
+                nameplateScale *= ReadNameplateScaleMultiplier();
+                exteriorAutomap.buildingNameplates[i].textLabel.TextScale = Math.Max(minTextScaleNameplates, nameplateScale);
                 exteriorAutomap.buildingNameplates[i].textLabel.Position = new Vector2(transformedPosition.x, dummyPanelAutomap.InteriorHeight * dummyPanelAutomap.LocalScale.y - transformedPosition.y - exteriorAutomap.buildingNameplates[i].textLabel.TextHeight * 0.5f);
                 exteriorAutomap.buildingNameplates[i].textLabel.RectRestrictedRenderArea = restrictionRect;
                 exteriorAutomap.buildingNameplates[i].textLabel.RestrictedRenderAreaCoordinateType = TextLabel.RestrictedRenderArea_CoordinateType.ScreenCoordinates;

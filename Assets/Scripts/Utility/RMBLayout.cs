@@ -18,6 +18,7 @@ using DaggerfallWorkshop.Utility.AssetInjection;
 using DaggerfallWorkshop.Game;
 using System.Linq;
 using DaggerfallWorkshop.Game.Questing;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop.Utility
 {
@@ -74,6 +75,42 @@ namespace DaggerfallWorkshop.Utility
         public static Vector3 GetModelScaleVector(DFBlock.RmbBlock3dObjectRecord obj)
         {
             return new Vector3(obj.XScale == 0 ? 1 : obj.XScale, obj.YScale == 0 ? 1 : obj.YScale, obj.ZScale == 0 ? 1 : obj.ZScale);
+        }
+
+        /// <summary>
+        /// Gets the authoritative exterior model matrix used by the stock RMB
+        /// layout path. This is intentionally a pure helper so diagnostic V2
+        /// page construction can consume the same placement semantics without
+        /// duplicating or reinterpreting the formula.
+        /// </summary>
+        public static Matrix4x4 GetExteriorModelMatrix(
+            DFBlock.RmbSubRecord subRecord,
+            DFBlock.RmbBlock3dObjectRecord obj)
+        {
+            Vector3 subRecordPosition = new Vector3(
+                subRecord.XPos,
+                0,
+                BlocksFile.RMBDimension - subRecord.ZPos) * MeshReader.GlobalScale;
+            Vector3 subRecordRotation = new Vector3(
+                0,
+                -subRecord.YRotation / BlocksFile.RotationDivisor,
+                0);
+            Matrix4x4 subRecordMatrix = Matrix4x4.TRS(
+                subRecordPosition,
+                Quaternion.Euler(subRecordRotation),
+                Vector3.one);
+
+            Vector3 modelPosition = new Vector3(obj.XPos, -obj.YPos, obj.ZPos) * MeshReader.GlobalScale;
+            Vector3 modelRotation = new Vector3(
+                -obj.XRotation / BlocksFile.RotationDivisor,
+                -obj.YRotation / BlocksFile.RotationDivisor,
+                -obj.ZRotation / BlocksFile.RotationDivisor);
+            Vector3 modelScale = GetModelScaleVector(obj);
+
+            return subRecordMatrix * Matrix4x4.TRS(
+                modelPosition,
+                Quaternion.Euler(modelRotation),
+                modelScale);
         }
 
         /// <summary>
@@ -146,6 +183,15 @@ namespace DaggerfallWorkshop.Utility
             DaggerfallUnity dfUnity = DaggerfallUnity.Instance;
             if (!dfUnity.IsReady)
                 return null;
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_FAR_MESH_STAGE_TRACE
+            PortableRuntimeV2FarMeshStageTrace.BeginBlock(
+                blockData.Name,
+                blockData.Index,
+                layoutX,
+                layoutY,
+                dfUnity.MeshReader,
+                dfUnity.Option_CombineRMB);
+#endif
 
             // Create gameobject
             GameObject go;
@@ -206,14 +252,44 @@ namespace DaggerfallWorkshop.Utility
                 if (combiner.VertexCount > 0)
                 {
                     combiner.Apply();
-                    GameObjectHelper.CreateCombinedMeshGameObject(
+                    GameObject combinedModels = GameObjectHelper.CreateCombinedMeshGameObject(
                         combiner,
                         "CombinedModels",
                         modelsNode.transform,
                         dfUnity.Option_SetStaticFlags);
+
+                    // Register the normal stock exterior CombinedModels
+                    // presentation while the RK3326 profile or explicit
+                    // Windows Universal RMB configuration owns exterior tiers.
+                    if (combinedModels != null &&
+                        PortableRuntimeV2RK3326Profile.IsExteriorDistanceTiersActive)
+                    {
+                        
+                        PortableRuntimeV2CombinedModelsAtlasTarget atlasTarget =
+                            combinedModels.AddComponent<PortableRuntimeV2CombinedModelsAtlasTarget>();
+                        atlasTarget.ConfigureAsExterior();
+combinedModels.AddComponent<PortableRuntimeV2StockCombinedModelsTierTarget>();
+                    }
+                    else if (combinedModels != null && PortableRuntimeV2RK3326Profile.IsActive)
+                    {
+                        combinedModels.AddComponent<PortableRuntimeV2StaticGeometryVisibilityTarget>();
+                    }
+
+                    if (combinedModels != null &&
+                        PortableRuntimeV2UniversalRmbRuntimePackage.ShouldProvisionRuntimeTargets)
+                    {
+                        PortableRuntimeV2UniversalRmbRuntimeTarget universalTarget =
+                            combinedModels.GetComponent<PortableRuntimeV2UniversalRmbRuntimeTarget>();
+                        if (universalTarget == null)
+                            universalTarget = combinedModels.AddComponent<PortableRuntimeV2UniversalRmbRuntimeTarget>();
+                        universalTarget.ConfigureForSource(BlocksFile.Filename, blockData);
+                    }
                 }
             }
 
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_FAR_MESH_STAGE_TRACE
+            PortableRuntimeV2FarMeshStageTrace.EndBlock();
+#endif
             return go;
         }
 
@@ -263,6 +339,9 @@ namespace DaggerfallWorkshop.Utility
                         GameObject go = GameObjectHelper.CreateDaggerfallBillboardGameObject(natureArchive, scenery.TextureRecord, flatsParent);
                         go.transform.position = billboardPosition;
                         AlignBillboardToBase(go);
+                        DaggerfallBillboard staticBillboard = go.GetComponent<DaggerfallBillboard>();
+                        if (staticBillboard)
+                            staticBillboard.MarkExteriorStaticOrientationCandidate();
                     }
                 }
             }
@@ -350,6 +429,7 @@ namespace DaggerfallWorkshop.Utility
                     obj.ZPos + BlocksFile.RMBDimension) * MeshReader.GlobalScale;
                 
                 GameObject go = MeshReplacement.ImportCustomFlatGameobject(obj.TextureArchive, obj.TextureRecord, billboardPosition, flatsParent);
+                bool isImported = go != null;
                 if (go == null)
                 {
                     // Add standalone billboard gameobject
@@ -375,6 +455,13 @@ namespace DaggerfallWorkshop.Utility
                     npc.SetLayoutData(obj, mapId, locationIndex);
 
                     QuestMachine.Instance.SetupIndividualStaticNPC(go, obj.FactionID);
+                }
+
+                if (!isImported)
+                {
+                    DaggerfallBillboard staticBillboard = go.GetComponent<DaggerfallBillboard>();
+                    if (staticBillboard)
+                        staticBillboard.MarkExteriorStaticOrientationCandidate();
                 }
             }
         }
@@ -467,6 +554,13 @@ namespace DaggerfallWorkshop.Utility
                         position += subRecordPosition;
 
                         GameObjectHelper.InstantiatePrefab(dfUnity.Option_CityLightPrefab.gameObject, string.Empty, lightsParent, position);
+                    }
+
+                    if (!isImported)
+                    {
+                        DaggerfallBillboard staticBillboard = go.GetComponent<DaggerfallBillboard>();
+                        if (staticBillboard)
+                            staticBillboard.MarkExteriorStaticOrientationCandidate();
                     }
                 }
             }
@@ -823,20 +917,13 @@ namespace DaggerfallWorkshop.Utility
             int recordCount = 0;
             foreach (DFBlock.RmbSubRecord subRecord in blockData.RmbBlock.SubRecords)
             {
-                // Get subrecord transform
-                Vector3 subRecordPosition = new Vector3(subRecord.XPos, 0, BlocksFile.RMBDimension - subRecord.ZPos) * MeshReader.GlobalScale;
-                Vector3 subRecordRotation = new Vector3(0, -subRecord.YRotation / BlocksFile.RotationDivisor, 0);
-                Matrix4x4 subRecordMatrix = Matrix4x4.TRS(subRecordPosition, Quaternion.Euler(subRecordRotation), Vector3.one);
-
                 // Iterate through models in this subrecord
                 bool firstModel = true;
                 foreach (DFBlock.RmbBlock3dObjectRecord obj in subRecord.Exterior.Block3dObjectRecords)
                 {
-                    // Get model transform
-                    Vector3 modelPosition = new Vector3(obj.XPos, -obj.YPos, obj.ZPos) * MeshReader.GlobalScale;
-                    Vector3 modelRotation = new Vector3(-obj.XRotation / BlocksFile.RotationDivisor, -obj.YRotation / BlocksFile.RotationDivisor, -obj.ZRotation / BlocksFile.RotationDivisor);
-                    Vector3 modelScale = GetModelScaleVector(obj);
-                    Matrix4x4 modelMatrix = subRecordMatrix * Matrix4x4.TRS(modelPosition, Quaternion.Euler(modelRotation), modelScale);
+                    // Reuse the authoritative placement helper used by the
+                    // direct-source Stage B proof.
+                    Matrix4x4 modelMatrix = GetExteriorModelMatrix(subRecord, obj);
 
                     // Get model data
                     ModelData modelData;

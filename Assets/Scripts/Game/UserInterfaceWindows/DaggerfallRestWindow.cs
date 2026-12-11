@@ -17,6 +17,7 @@ using DaggerfallWorkshop.Game.Formulas;
 using DaggerfallWorkshop.Game.Serialization;
 using DaggerfallConnect;
 using DaggerfallWorkshop.Game.Banking;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 {
@@ -94,6 +95,26 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         {
             get { return GameManager.Instance.PlayerEntity.CurrentRestMode; }
             set { GameManager.Instance.PlayerEntity.CurrentRestMode = value; }
+        }
+
+        static readonly ButtonHintSegment[] hintRestSelection =
+        {
+            new ButtonHintSegment("DPad", "Select"), new ButtonHintSegment("A", "Confirm"),
+            new ButtonHintSegment("B", "Close"),
+        };
+        static readonly ButtonHintSegment[] hintRestStop =
+        {
+            new ButtonHintSegment("B", "Stop"),
+        };
+
+        protected override ButtonHintSegment[] ButtonHintSegmentsOverride
+        {
+            get
+            {
+                return currentRestMode == RestModes.Selection
+                    ? hintRestSelection
+                    : hintRestStop;
+            }
         }
 
         #endregion

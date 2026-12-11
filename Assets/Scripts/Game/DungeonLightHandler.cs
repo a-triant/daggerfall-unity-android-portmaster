@@ -42,6 +42,13 @@ namespace DaggerfallWorkshop.Game
 
         void Update()
         {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.DungeonLightHandler,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.DungeonLights))
+                return;
+#endif
             timer += Time.deltaTime;
             if (timer > UpdateInSeconds)
             {

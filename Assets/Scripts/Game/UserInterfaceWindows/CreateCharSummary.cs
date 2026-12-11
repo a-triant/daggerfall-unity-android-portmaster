@@ -84,8 +84,9 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             NativePanel.Components.Add(facePicker);
 
             // Add name editor
-            textBox.Position = new Vector2(100, 5);
-            textBox.Size = new Vector2(214, 7);
+            textBox.Position = new Vector2(100, 4);
+            textBox.Size = new Vector2(214, 9);
+            textBox.Font = DaggerfallUI.LargeFont;
             NativePanel.Components.Add(textBox);
 
             // Add "Restart" button

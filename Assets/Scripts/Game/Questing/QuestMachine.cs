@@ -22,6 +22,9 @@ using DaggerfallWorkshop.Game.Serialization;
 using DaggerfallWorkshop.Game.Utility.ModSupport;
 using UnityEngine.Localization.Settings;
 using System.Globalization;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Game.Questing
 {
@@ -298,6 +301,17 @@ namespace DaggerfallWorkshop.Game.Questing
 
         private void Update()
         {
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.TimeQuestAudioWeatherResource))
+            {
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.QuestUpdate))
+            {
+#endif
             // Handle startup delay
             if (waitingForStartup)
             {
@@ -325,6 +339,12 @@ namespace DaggerfallWorkshop.Game.Questing
 
             // Reset update timer
             updateTimer = 0;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         #endregion
@@ -440,6 +460,10 @@ namespace DaggerfallWorkshop.Game.Questing
         /// </summary>
         public void Tick()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.QuestTicks);
+#endif
             // Invoke scheduled quests
             foreach (Quest quest in questsToInvoke)
             {

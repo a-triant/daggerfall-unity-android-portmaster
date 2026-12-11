@@ -15,6 +15,7 @@ using System.IO;
 using DaggerfallConnect;
 using DaggerfallConnect.Arena2;
 using System;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop.Utility
 {
@@ -287,13 +288,13 @@ namespace DaggerfallWorkshop.Utility
         {
             // Try to setup Arena2-dependent content readers
             if (blockFileReader == null)
-                blockFileReader = new BlocksFile(Path.Combine(arena2Path, BlocksFile.Filename), FileUsage.UseMemory, true);
+                blockFileReader = new BlocksFile(Path.Combine(arena2Path, BlocksFile.Filename), PortableRuntimeV2MemoryPolicy.BlocksUsage, true);
             if (mapFileReader == null)
-                mapFileReader = new MapsFile(Path.Combine(arena2Path, MapsFile.Filename), FileUsage.UseMemory, true);
+                mapFileReader = new MapsFile(Path.Combine(arena2Path, MapsFile.Filename), PortableRuntimeV2MemoryPolicy.MapsUsage, true);
             if (monsterFileReader == null)
                 monsterFileReader = new MonsterFile(Path.Combine(arena2Path, MonsterFile.Filename), FileUsage.UseMemory, true);
             if (woodsFileReader == null)
-                woodsFileReader = new WoodsFile(Path.Combine(arena2Path, WoodsFile.Filename), FileUsage.UseMemory, true);
+                woodsFileReader = new WoodsFile(Path.Combine(arena2Path, WoodsFile.Filename), PortableRuntimeV2MemoryPolicy.WoodsUsage, true);
             if (factionFileReader == null)
                 factionFileReader = new FactionFile(GetFactionFilePath(), FileUsage.UseMemory, true);
             if (flatsFileReader == null)

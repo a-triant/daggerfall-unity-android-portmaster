@@ -13,6 +13,7 @@ using System;
 using System.Collections.Generic;
 using DaggerfallConnect.Arena2;
 using DaggerfallWorkshop.Game.UserInterface;
+using DaggerfallWorkshop.PortableRuntimeV2;
 using DaggerfallWorkshop.Utility;
 using DaggerfallWorkshop.Utility.AssetInjection;
 using UnityEngine;
@@ -165,6 +166,67 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             set { clickAnywhereToClose = value; }
         }
 
+        // Hint follows the box contents: Yes/No pairs are instant A/B on the
+        // device, other button sets have no B-cancel (AddButton clears it),
+        // and chained boxes advance with A.
+        static readonly ButtonHintSegment[] hintNextOnly =
+        {
+            new ButtonHintSegment("A", "Next"),
+        };
+        static readonly ButtonHintSegment[] hintClose =
+        {
+            new ButtonHintSegment("A", "Close"),
+        };
+        static readonly ButtonHintSegment[] hintBackOnly =
+        {
+            new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintYesNo =
+        {
+            new ButtonHintSegment("A", "Yes"), new ButtonHintSegment("B", "No"),
+        };
+        static readonly ButtonHintSegment[] hintPressBack =
+        {
+            new ButtonHintSegment("DPad", "Select"), new ButtonHintSegment("A", "Press"),
+            new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintPressOnly =
+        {
+            new ButtonHintSegment("DPad", "Select"), new ButtonHintSegment("A", "Press"),
+        };
+
+        protected override ButtonHintSegment[] ButtonHintSegmentsOverride
+        {
+            get
+            {
+                if (nextMessageBox != null)
+                    return hintNextOnly;
+                if (buttons.Count == 0)
+                {
+                    if (clickAnywhereToClose)
+                        return hintClose;
+                    return AllowCancel ? hintBackOnly : hintClose;
+                }
+
+                bool hasYes = false;
+                bool hasNo = false;
+                foreach (Button button in buttons)
+                {
+                    if (button.Tag is MessageBoxButtons)
+                    {
+                        MessageBoxButtons tag = (MessageBoxButtons)button.Tag;
+                        if (tag == MessageBoxButtons.Yes)
+                            hasYes = true;
+                        else if (tag == MessageBoxButtons.No)
+                            hasNo = true;
+                    }
+                }
+                if (buttons.Count == 2 && hasYes && hasNo)
+                    return hintYesNo;
+                return AllowCancel ? hintPressBack : hintPressOnly;
+            }
+        }
+
         public KeyCode ExtraProceedBinding
         {
             get { return extraProceedBinding; }
@@ -239,7 +301,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
             label.HorizontalAlignment = HorizontalAlignment.Center;
             label.VerticalAlignment = VerticalAlignment.Middle;
-            label.TextScale = TextScale;
+            label.TextScale = TextScale * PortableRuntimeV2TextScale.Factor;
             messagePanel.Components.Add(label);
 
             buttonPanel.HorizontalAlignment = HorizontalAlignment.Center;

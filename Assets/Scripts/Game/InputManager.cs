@@ -17,8 +17,12 @@ using System.Text;
 using System.IO;
 using FullSerializer;
 using DaggerfallWorkshop.Game.Serialization;
+using DaggerfallWorkshop.Game.UserInterfaceWindows;
 using System.Linq;
 using OpenPointerCapture;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS || PORTABLE_RUNTIME_V2_OPTIMIZATION_MANAGER_DIAGNOSTIC
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Game
 {
@@ -33,7 +37,7 @@ namespace DaggerfallWorkshop.Game
         const int numAxes = 16;
         public const int startingAxisKeyCode = 5000;
         public const int startingComboKeyCode = 65537;
-        const int totalHeldKeys = 6;
+        const int totalHeldKeys = 16;
 
         //if the force is greater than this threshold, round it up to 1
         float joystickMovementThreshold = 0.95F;
@@ -222,6 +226,13 @@ namespace DaggerfallWorkshop.Game
         int controllerCursorWidth = 32;
         int controllerCursorHeight = 32;
         Rect controllerCursorRect;
+
+        // Written by the native UI snap: 1 while the pointer is the active
+        // navigation indicator (no list owns the UI), or while the stick owns
+        // the pointer inside a list; 0 after a D-pad press in a list, on list
+        // entry, while the OSK or console is open.  A new field fails closed
+        // (never written -> 0), so an older loader keeps the stock behaviour.
+        public bool cursorPointerGrant;
 
         bool pauseController = false;
 
@@ -583,11 +594,41 @@ namespace DaggerfallWorkshop.Game
             {
                 DaggerfallUnity.LogMessage(string.Format("Could not load keybinds file. The exception was: '{0}'", ex.Message), true);
                 DaggerfallUnity.LogMessage("Setting default key binds after failed load.", true);
+                // A truncated KeyBinds.txt used to leave every action unbound,
+                // including the controller, with no way back to the controls
+                // screen. Rewrite the defaults so the next launch is usable.
+                try
+                {
+                    ResetDefaults(false);
+                    SaveKeyBinds();
+                }
+                catch (Exception repairException)
+                {
+                    DaggerfallUnity.LogMessage(
+                        "Could not rewrite default key binds: " + repairException.Message, true);
+                }
             }
         }
 
         void Update()
         {
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_OPTIMIZATION_MANAGER_DIAGNOSTIC
+            if (PortableRuntimeV2OptimizationManager.OwnsStartupInterface)
+                return;
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.InputUi))
+            {
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.InputUpdate))
+            {
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.InputPolls);
+#endif
             // Move current actions to previous actions
             previousActions.Clear();
             previousActions.AddRange(currentActions);
@@ -596,6 +637,11 @@ namespace DaggerfallWorkshop.Game
             currentActions.Clear();
 
             PollInput();
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordMeaningfulWork(
+                PortableRuntimeV2FrameWorkSubsystem.InputUpdate);
+#endif
 
             // Clear look and mouse axes
             mouseX = 0;
@@ -615,6 +661,16 @@ namespace DaggerfallWorkshop.Game
             posVerticalImpulse = false;
             negVerticalImpulse = false;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            // The development-only steady-state qualification chord uses the
+            // existing Start+Select physical buttons. Consume the chord here
+            // so Pause/Rest and all movement/look paths remain untouched while
+            // a diagnostic mode is being selected. Release builds do not
+            // contain this hook.
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return;
+#endif
+
             UpdateControllerCursorPosition();
 
             // Do nothing if paused
@@ -624,7 +680,10 @@ namespace DaggerfallWorkshop.Game
                 wasPaused = true;
 
                 // Allow quickload during death
-                if (GameManager.Instance.PlayerObject && GameManager.Instance.PlayerDeath.DeathInProgress)
+                // The startup wizard also pauses input, but it has no Player object yet.
+                // Avoid the strict PlayerObject accessor here so opening the launcher
+                // does not log and throw once per Update before a save is loaded.
+                if (GameObject.FindGameObjectWithTag("Player") && GameManager.Instance.PlayerDeath.DeathInProgress)
                 {
                     KeyCode quickLoadBinding = GetBinding(Actions.QuickLoad);
                     if (GetKey(quickLoadBinding))
@@ -633,6 +692,10 @@ namespace DaggerfallWorkshop.Game
                     }
                 }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.InputUpdate);
+#endif
                 return;
             }
 
@@ -644,6 +707,10 @@ namespace DaggerfallWorkshop.Game
             if (wasPaused && inputWaitTimer < inputWaitTotal)
             {
                 inputWaitTimer += Time.deltaTime;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.InputUpdate);
+#endif
                 return;
             }
 
@@ -702,20 +769,32 @@ namespace DaggerfallWorkshop.Game
 
             // Apply friction to movement force
             ApplyFriction();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         void OnGUI()
         {
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_OPTIMIZATION_MANAGER_DIAGNOSTIC
+            if (PortableRuntimeV2OptimizationManager.OwnsStartupInterface)
+                return;
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.InputUi))
+            {
+#endif
             if (CursorVisible)
             {
                 if (UsingController)
                 {
                     Cursor.visible = false;
                     //Cursor.lockState = CursorLockMode.Locked;
-
-                    GUI.depth = 0;
-
-                    GUI.DrawTexture(controllerCursorRect, controllerCursorImage);
                 }
                 else
                 {
@@ -727,6 +806,40 @@ namespace DaggerfallWorkshop.Game
                 //note: we don't even need to do anything to hide the visibility of the controller cursor since it will stop rendering
                 Cursor.visible = false;
             }
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
+        }
+
+        /// <summary>
+        /// True only when a real Daggerfall window (not the persistent HUD) is
+        /// on top.  The HUD is always in the window stack, so a bare null
+        /// check would treat the 3D world as a menu.
+        /// </summary>
+        bool CursorSurfaceReal()
+        {
+            object top = DaggerfallUI.Instance != null &&
+                         DaggerfallUI.Instance.UserInterfaceManager != null
+                ? (object)DaggerfallUI.Instance.UserInterfaceManager.TopWindow
+                : null;
+            return top != null && !(top is DaggerfallHUD);
+        }
+
+        /// <summary>
+        /// Redraws the pointer after the window was painted.  The native grant
+        /// is 1 whenever the pointer is the active indicator: always in a
+        /// window without a list, and in a list only while the stick owns it.
+        /// A D-pad press in a list hides it (the selected row is the
+        /// indicator), and the 3D world is excluded by CursorSurfaceReal().
+        /// </summary>
+        public void DrawStickOwnedCursor()
+        {
+            // Single draw path: the stock OnGUI no longer paints the pointer,
+            // so there is no alternating frame and no double blend.
+            if (!cursorPointerGrant || !EnableController || pauseController ||
+                controllerCursorImage == null || !CursorSurfaceReal())
+                return;
+            GUI.DrawTexture(controllerCursorRect, controllerCursorImage);
         }
 
         void OnApplicationQuit()
@@ -771,6 +884,10 @@ namespace DaggerfallWorkshop.Game
         /// </summary>
         public bool HasAction(Actions action)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.InputActionQueries);
+#endif
             return currentActions.Contains(action);
         }
 
@@ -779,6 +896,10 @@ namespace DaggerfallWorkshop.Game
         /// </summary>
         public bool ActionStarted(Actions action)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.InputActionQueries);
+#endif
             return (!previousActions.Contains(action) && currentActions.Contains(action));
         }
 
@@ -787,6 +908,10 @@ namespace DaggerfallWorkshop.Game
         /// </summary>
         public bool ActionComplete(Actions action)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.InputActionQueries);
+#endif
             return (previousActions.Contains(action) && !currentActions.Contains(action));
         }
         /// <summary>
@@ -1185,36 +1310,64 @@ namespace DaggerfallWorkshop.Game
 
         public bool GetMouseButtonDown(int button)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return false;
+#endif
             return CapturedInput.GetMouseButtonDown(button) || (EnableController && GetKeyDown(joystickUICache[button], false));
         }
 
         public bool GetMouseButtonUp(int button)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return false;
+#endif
             return CapturedInput.GetMouseButtonUp(button) || (EnableController && GetKeyUp(joystickUICache[button], false));
         }
 
         public bool GetMouseButton(int button)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return false;
+#endif
             return CapturedInput.GetMouseButton(button) || (EnableController && GetKey(joystickUICache[button], false));
         }
 
         public bool GetBackButtonDown()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return false;
+#endif
             return Input.GetKeyDown(KeyCode.Escape) || (EnableController && GetKeyDown(joystickUICache[3], false));
         }
 
         public bool GetBackButtonUp()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return false;
+#endif
             return Input.GetKeyUp(KeyCode.Escape) || (EnableController && GetKeyUp(joystickUICache[3], false));
         }
 
         public bool GetBackButton()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return false;
+#endif
             return Input.GetKey(KeyCode.Escape) || (EnableController && GetKey(joystickUICache[3], false));
         }
 
         public bool GetKey(KeyCode k, bool useSecondary = true)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return false;
+#endif
             if (heldKeyCounter == 0)
                 return false;
             return GetUnaryKey(k, getKeyMethod, true) || (useSecondary && GetUnaryKey(GetSecondaryBinding(k), getKeyMethod, true));
@@ -1222,6 +1375,10 @@ namespace DaggerfallWorkshop.Game
 
         public bool GetKeyDown(KeyCode k, bool useSecondary = true)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return false;
+#endif
             if (heldKeyCounter == 0)
                 return false;
             return GetUnaryKey(k, getKeyDownMethod, true) || (useSecondary && GetUnaryKey(GetSecondaryBinding(k), getKeyDownMethod, true));
@@ -1229,6 +1386,10 @@ namespace DaggerfallWorkshop.Game
 
         public bool GetKeyUp(KeyCode k, bool useSecondary = true)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return false;
+#endif
             if (previousKeyCounter == 0)
                 return false;
             return GetUnaryKey(k, getKeyUpMethod, false) || (useSecondary && GetUnaryKey(GetSecondaryBinding(k), getKeyUpMethod, false));
@@ -1257,6 +1418,10 @@ namespace DaggerfallWorkshop.Game
 
         public KeyCode GetAnyKeyDown(bool allowUnaccepted = false)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return KeyCode.None;
+#endif
             foreach (KeyCode k in KeyCodeList)
                 if ((allowUnaccepted || !unacceptedAnyKeys.Contains((int)k))
                     && GetUnaryKey(k, getKeyDownMethod, true, false))
@@ -1267,6 +1432,10 @@ namespace DaggerfallWorkshop.Game
 
         public KeyCode GetAnyKeyUp(bool allowUnaccepted = false)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return KeyCode.None;
+#endif
             foreach (KeyCode k in KeyCodeList)
                 if ((allowUnaccepted || !unacceptedAnyKeys.Contains((int)k))
                     && GetUnaryKey(k, getKeyUpMethod, false, false))
@@ -1277,6 +1446,10 @@ namespace DaggerfallWorkshop.Game
 
         public KeyCode GetAnyKeyDownIgnoreAxisBinds(bool allowUnaccepted = false)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return KeyCode.None;
+#endif
             foreach (KeyCode k in KeyCodeList)
                 if ((allowUnaccepted || !unacceptedAnyKeys.Contains((int)k))
                     && !IsUsedInAxisBinding(k)
@@ -1289,6 +1462,10 @@ namespace DaggerfallWorkshop.Game
 
         public KeyCode GetAnyKeyUpIgnoreAxisBinds(bool allowUnaccepted = false)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return KeyCode.None;
+#endif
             foreach (KeyCode k in KeyCodeList)
                 if ((allowUnaccepted || !unacceptedAnyKeys.Contains((int)k))
                     && !IsUsedInAxisBinding(k)
@@ -1387,6 +1564,10 @@ namespace DaggerfallWorkshop.Game
         /// </summary>
         public float GetUIScrollMovement()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return 0f;
+#endif
             float horizontal = Input.GetAxis(cameraAxisBindingCache[0]);
             float vertical = Input.GetAxis(cameraAxisBindingCache[1]);
 
@@ -1782,6 +1963,7 @@ namespace DaggerfallWorkshop.Game
                     var k = heldKeys[i];
                     if (modifier != k
                     && (primarySecondaryKeybindDict.ContainsKey((int)GetComboCode(modifier, k))
+                        || secondaryActionKeyDict.ContainsKey(GetComboCode(modifier, k))
                         || modifierHeldFirstDict.ContainsKey((int)k)))
                         return false;
                 }
@@ -1803,19 +1985,28 @@ namespace DaggerfallWorkshop.Game
             return key >= startingAxisKeyCode && key < startingAxisKeyCode + numAxes * 2;
         }
 
+        // Axis keys are triggers and sticks.  Without a deadzone any resting
+        // drift counted as "held", so a drifting L2 turned A/B/X/Y into chord
+        // actions and could leave the modifier latched.
+        const float axisKeyDeadzone = 0.25f;
+
         bool GetAxisKey(int key)
         {
             if (!EnableController || key < startingAxisKeyCode)
                 return false;
 
             if (key % 2 == 0)
-                return Input.GetAxisRaw(axisKeyCodeToInputAxis[key % startingAxisKeyCode]) > 0;
+                return Input.GetAxisRaw(axisKeyCodeToInputAxis[key % startingAxisKeyCode]) > axisKeyDeadzone;
             else
-                return Input.GetAxisRaw(axisKeyCodeToInputAxis[key % startingAxisKeyCode]) < 0;
+                return Input.GetAxisRaw(axisKeyCodeToInputAxis[key % startingAxisKeyCode]) < -axisKeyDeadzone;
         }
 
         bool GetUnaryKey(KeyCode k, System.Func<KeyCode, bool> method, bool keyDown, bool checkModHeldFirst = true)
         {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.IsInputConsumed(k))
+                return false;
+#endif
             if (k == KeyCode.None)
                 return false;
 
@@ -1831,8 +2022,10 @@ namespace DaggerfallWorkshop.Game
                 // Return false if we are checking that a modifier is being held, and that this key is combo'd with that modifier.
                 // E.g. 'space' is jump, 'LeftShift+Space' opens inventory. We want to ignore jumping if we were holding shift
                 // prior to pressing 'space' so that way we *only* open the inventory window.
-                if (checkModHeldFirst && heldModifier != KeyCode.None && modifierHeldFirstDict[(int)heldModifier]
-                    && primarySecondaryKeybindDict.ContainsKey((int)GetComboCode(heldModifier, k)))
+                if (checkModHeldFirst && heldModifier != KeyCode.None &&
+                    modifierHeldFirstDict[(int)heldModifier] &&
+                    (primarySecondaryKeybindDict.ContainsKey((int)GetComboCode(heldModifier, k)) ||
+                     secondaryActionKeyDict.ContainsKey(GetComboCode(heldModifier, k))))
                     return false;
 
                 hit = true;
@@ -1954,8 +2147,20 @@ namespace DaggerfallWorkshop.Game
             // Clear current actions
             heldKeyCounter = 0;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_ISOLATION
+            // Suppress raw key callbacks as well as the higher-level action
+            // pass. This prevents the consumed Start+Select chord from being
+            // delivered to DaggerfallUI while the diagnostic control is held.
+            if (PortableRuntimeV2SteadyStateIsolationController.IsControllerChordHeld)
+                return;
+#endif
+
             foreach (KeyCode k in KeyCodeList)
             {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.IsInputConsumed(k))
+                    continue;
+#endif
                 if (GetPollKey(k))
                     AddHeldKey(heldKeys, k);
 

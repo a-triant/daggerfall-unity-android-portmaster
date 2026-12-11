@@ -99,6 +99,17 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             hitPointsModifierLabel = DaggerfallUI.AddTextLabel(font, new Vector2(101, 110), string.Empty, NativePanel);
             healingRateModifierLabel = DaggerfallUI.AddTextLabel(font, new Vector2(122, 120), string.Empty, NativePanel);
 
+            // Secondary stat values are two-digit numbers next to the stock
+            // labels; 1.2 keeps them inside the plate and readable.
+            TextLabel[] secondaryStatLabels =
+            {
+                damageModifierLabel, maxEncumbranceLabel, spellPointsLabel,
+                magicResistLabel, toHitModifierLabel, hitPointsModifierLabel,
+                healingRateModifierLabel,
+            };
+            for (int i = 0; i < secondaryStatLabels.Length; i++)
+                secondaryStatLabels[i].TextScale = 1.2f;
+
             // Fix secondary stat shadow colors to match game
             damageModifierLabel.ShadowColor = DaggerfallUI.DaggerfallAlternateShadowColor1;
             maxEncumbranceLabel.ShadowColor = DaggerfallUI.DaggerfallAlternateShadowColor1;

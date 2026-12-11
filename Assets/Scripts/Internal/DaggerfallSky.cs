@@ -20,6 +20,9 @@ using DaggerfallConnect.Utility;
 using DaggerfallWorkshop.Utility;
 using DaggerfallWorkshop.Game;
 using DaggerfallWorkshop.Utility.AssetInjection;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop
 {
@@ -151,9 +154,31 @@ namespace DaggerfallWorkshop
 
         void Update()
         {
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.PresentationRenderSource))
+            {
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.SkyUpdate))
+            {
+#endif
             // Do nothing if not ready
             if (!ReadyCheck())
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.SkyUpdate);
+#endif
                 return;
+            }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordMeaningfulWork(
+                PortableRuntimeV2FrameWorkSubsystem.SkyUpdate);
+#endif
 
             // Automate time of day updates
             if (dfUnity.Option_AutomateSky && LocalPlayerGPS)
@@ -162,6 +187,10 @@ namespace DaggerfallWorkshop
             // Update sky textures if index or frame changed
             if ((lastSkyIndex != SkyIndex || lastSkyFrame != SkyFrame || lastNightFlag != IsNight))
             {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                    PortableRuntimeV2FrameWorkOperation.SkyTexturePromotions);
+#endif
                 // Get target frame index based on am/pm
                 int targetFrame = SkyFrame;
                 bool flip = false;
@@ -177,12 +206,35 @@ namespace DaggerfallWorkshop
                 lastSkyFrame = SkyFrame;
                 lastNightFlag = IsNight;
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         void OnPostRender()
         {
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.PresentationRenderSource))
+            {
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.CameraPresentationUpdate))
+            {
+#endif
             UpdateSkyRects();
             DrawSky();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         #region Private Methods

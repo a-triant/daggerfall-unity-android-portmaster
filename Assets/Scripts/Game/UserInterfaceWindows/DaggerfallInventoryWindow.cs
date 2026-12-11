@@ -24,6 +24,7 @@ using DaggerfallWorkshop.Game.Banking;
 using System.Linq;
 using DaggerfallConnect;
 using DaggerfallWorkshop.Game.Formulas;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 {
@@ -52,7 +53,12 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         protected Rect localItemListScrollerRect = new Rect(163, 48, 59, 152);
         protected Rect remoteItemListScrollerRect = new Rect(261, 48, 59, 152);
 
-        protected Rect itemInfoPanelRect = new Rect(223, 145, 37, 32);
+        // The panel stops at the remote list scroll bar (x=261). The right column
+        // beyond it is the four item slot cells and must not be covered, so the
+        // readable width comes from the font size plus horizontal scrolling for
+        // every line that does not fit. It starts at 141, under the GOLD button,
+        // and ends at 177 so the EXIT button below is untouched.
+        protected Rect itemInfoPanelRect = new Rect(223, 141, 38, 36);
         protected Rect infoCutoutRect = new Rect(196, 68, 50, 37);
 
         protected Rect exitButtonRect = new Rect(222, 178, 39, 22);
@@ -83,7 +89,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         protected Panel remoteTargetIconPanel;
         protected TextLabel remoteTargetIconLabel;
         protected Panel itemInfoPanel;
-        protected MultiFormatTextLabel itemInfoPanelLabel;
+        protected ScrollingInfoLabel itemInfoPanelLabel;
 
         protected ItemListScroller localItemListScroller;
         protected ItemListScroller remoteItemListScroller;
@@ -290,6 +296,11 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             // Load all the textures used by inventory system
             LoadTextures();
 
+            // Item and control tooltips use the larger font: the default 5x7
+            // glyphs are unreadable on the 640x480 handheld screen.
+            if (defaultToolTip != null)
+                defaultToolTip.Font = DaggerfallUI.Instance.Font1;
+
             // Always dim background
             ParentPanel.BackgroundColor = ScreenDimColor;
 
@@ -335,6 +346,15 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
             // Store toggle closed binding for this window
             SetupClosedBinding();
+        }
+
+        // Single entry point for the item info panel: tolerates a disabled info
+        // panel instead of dereferencing a null label.
+        void SetItemInfoPanelTokens(TextFile.Token[] tokens)
+        {
+            if (itemInfoPanelLabel == null)
+                return;
+            itemInfoPanelLabel.SetText(tokens);
         }
 
         protected void SetupClosedBinding()
@@ -441,16 +461,15 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
         protected void SetupItemInfoPanel()
         {
-            itemInfoPanelLabel = new MultiFormatTextLabel
+            itemInfoPanelLabel = new ScrollingInfoLabel
             {
-                Position = new Vector2(2, 0),
-                VerticalAlignment = VerticalAlignment.Middle,
-                MinTextureDimTextLabel = 16, // important to prevent scaling issues for single text lines
-                TextScale = 0.43f,
-                MaxTextWidth = 37,
-                WrapText = true,
-                WrapWords = true,
-                ExtraLeading = 3, // spacing between info panel elements
+                Position = new Vector2(3, 2),
+                // The trade window derives from this one, shadows the panel rect
+                // with its own 37 wide panel and calls this builder, so the size
+                // has to come from the live panel, not from the base rect.
+                Size = new Vector2(itemInfoPanel.Size.x - 6, itemInfoPanel.Size.y - 4),
+                TextScale = 1.15f,
+                LineLeading = 0,
                 TextColor = DaggerfallUI.DaggerfallInfoPanelTextColor,
                 ShadowPosition = new Vector2(0.5f, 0.5f),
                 ShadowColor = DaggerfallUI.DaggerfallAlternateShadowColor1
@@ -661,7 +680,18 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             }
             // Clear info panel
             if (itemInfoPanelLabel != null)
-                itemInfoPanelLabel.SetText(new TextFile.Token[0]);
+                SetItemInfoPanelTokens(new TextFile.Token[0]);
+
+            // The lists were rebuilt above while the pointer may already rest on
+            // a slot, so announce the hovered item again instead of leaving the
+            // panel empty until the next mouse move.
+            if (itemInfoPanel != null)
+            {
+                if (localItemListScroller != null)
+                    localItemListScroller.RaiseHoverForItemUnderMouse();
+                if (remoteItemListScroller != null)
+                    remoteItemListScroller.RaiseHoverForItemUnderMouse();
+            }
 
             // Update tracked weapons for setting equip delay
             SetEquipDelayTime(false);
@@ -813,7 +843,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
             // Clear info panel
             if (itemInfoPanelLabel != null)
-                itemInfoPanelLabel.SetText(new TextFile.Token[0]);
+                SetItemInfoPanelTokens(new TextFile.Token[0]);
 
             // Update filtered list
             localItemListScroller.ResetScroll();
@@ -1148,7 +1178,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
                 if (tokens[tokenIdx].text != null)
                     tokens[tokenIdx].text = tokens[tokenIdx].text.Replace(kgSrc, kgRep).Replace(damSrc, damRep).Replace(arSrc, arRep);
             }
-            itemInfoPanelLabel.SetText(tokens);
+            SetItemInfoPanelTokens(tokens);
         }
 
         void SetEquipDelayTime(bool setTime)
@@ -1866,6 +1896,82 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         #endregion
 
         #region Item Click Event Handlers
+
+        // The Y hint follows the right-click action, which swaps Equip and
+        // Remove, and A applies the current mode; trade windows keep their
+        // own per-mode override instead.
+        // DFU's Remove action transfers between local and remote items.  In
+        // normal inventory the remote side is the ground, so it reads Drop;
+        // against wagon/loot it is a plain Transfer.
+        static readonly ButtonHintSegment[] hintEquipModeDrop =
+        {
+            new ButtonHintSegment("L1/L2", "Tabs"), new ButtonHintSegment("R1/R2", "Action"),
+            new ButtonHintSegment("Y", "Drop/Pick"), new ButtonHintSegment("A", "Equip"),
+            new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintEquipModeTransfer =
+        {
+            new ButtonHintSegment("L1/L2", "Tabs"), new ButtonHintSegment("R1/R2", "Action"),
+            new ButtonHintSegment("Y", "Transfer"), new ButtonHintSegment("A", "Equip"),
+            new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintRemoveModeDrop =
+        {
+            new ButtonHintSegment("L1/L2", "Tabs"), new ButtonHintSegment("R1/R2", "Action"),
+            new ButtonHintSegment("Y", "Equip"), new ButtonHintSegment("A", "Drop/Pick"),
+            new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintRemoveModeTransfer =
+        {
+            new ButtonHintSegment("L1/L2", "Tabs"), new ButtonHintSegment("R1/R2", "Action"),
+            new ButtonHintSegment("Y", "Equip"), new ButtonHintSegment("A", "Transfer"),
+            new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintInfoMode =
+        {
+            new ButtonHintSegment("L1/L2", "Tabs"), new ButtonHintSegment("R1/R2", "Action"),
+            new ButtonHintSegment("A", "Info"), new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintUseMode =
+        {
+            new ButtonHintSegment("L1/L2", "Tabs"), new ButtonHintSegment("R1/R2", "Action"),
+            new ButtonHintSegment("A", "Use"), new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintSelectModeDrop =
+        {
+            new ButtonHintSegment("L1/L2", "Tabs"), new ButtonHintSegment("R1/R2", "Action"),
+            new ButtonHintSegment("Y", "Drop/Pick"), new ButtonHintSegment("A", "Select"),
+            new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintSelectModeTransfer =
+        {
+            new ButtonHintSegment("L1/L2", "Tabs"), new ButtonHintSegment("R1/R2", "Action"),
+            new ButtonHintSegment("Y", "Transfer"), new ButtonHintSegment("A", "Select"),
+            new ButtonHintSegment("B", "Back"),
+        };
+
+        protected override ButtonHintSegment[] ButtonHintSegmentsOverride
+        {
+            get
+            {
+                if (this is DaggerfallTradeWindow)
+                    return null;
+                bool dropped = remoteTargetType == RemoteTargetTypes.Dropped;
+                switch (selectedActionMode)
+                {
+                    case ActionModes.Remove:
+                        return dropped ? hintRemoveModeDrop : hintRemoveModeTransfer;
+                    case ActionModes.Info:
+                        return hintInfoMode;
+                    case ActionModes.Use:
+                        return hintUseMode;
+                    case ActionModes.Select:
+                        return dropped ? hintSelectModeDrop : hintSelectModeTransfer;
+                    default:
+                        return dropped ? hintEquipModeDrop : hintEquipModeTransfer;
+                }
+            }
+        }
 
         // Get action mode, swapping equip and remove - for right clicks
         protected virtual ActionModes GetActionModeRightClick()

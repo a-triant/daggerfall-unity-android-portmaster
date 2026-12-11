@@ -13,6 +13,9 @@ using UnityEngine;
 using DaggerfallWorkshop.Game.MagicAndEffects;
 using DaggerfallWorkshop.Game.MagicAndEffects.MagicEffects;
 using DaggerfallWorkshop.Game.Questing;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Game.Entity
 {
@@ -59,13 +62,132 @@ namespace DaggerfallWorkshop.Game.Entity
             SetEntityType(EntityType);
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private void OnEnable()
+        {
+#if UNITY_EDITOR
+            PortableRuntimeV2MobilePersonDiagnostics.RecordActorLifecycleChange();
+#endif
+            PortableRuntimeV2DungeonEnemyDormancy.Wake(this);
+        }
+
+        private void OnDisable()
+        {
+#if UNITY_EDITOR
+            PortableRuntimeV2MobilePersonDiagnostics.RecordActorLifecycleChange();
+#endif
+            PortableRuntimeV2DungeonEnemyDormancy.Wake(this);
+        }
+#endif
+
         void FixedUpdate()
         {
+            if (Entity == null)
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.EntityFixedUpdate);
+#endif
+                return;
+            }
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.EntityBackground,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.EntityBackground))
+                return;
+#endif
+#if UNITY_EDITOR
+            using DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.Scope fixedUpdateAttributionTiming =
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.BeginScope(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.DaggerfallEntityBehaviour);
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.EntitiesAiEffects))
+            {
+                PortableRuntimeV2SourceTimings.Count(
+                    PortableRuntimeV2SourceTimingCounter.EntityFixedUpdateDispatchCalls);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.EntityFixedUpdate))
+            {
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.EntityFixedUpdateCalls);
+#endif
+#if UNITY_EDITOR
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution
+                .ShouldSuppressMeaningfulWork(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.DaggerfallEntityBehaviour))
+            {
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.EntityFixedUpdate);
+                return;
+            }
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (PortableRuntimeV2DungeonEnemyDormancy.ShouldSkipDormantEntityDispatch(this, true))
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.EntityFixedUpdate);
+#endif
+                return;
+            }
+#endif
+#if UNITY_EDITOR
+            if (PortableRuntimeV2MobilePersonDiagnostics.IsCollectionEnabled && Entity is CivilianEntity)
+            {
+                using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope civilianFixedUpdateTiming =
+                    PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                        PortableRuntimeV2MobilePersonTiming.CivilianEntityFixedUpdate))
+                {
+                    PortableRuntimeV2MobilePersonDiagnostics.Count(
+                        PortableRuntimeV2MobilePersonCounter.CivilianEntityFixedUpdateCalls);
+                    Entity.FixedUpdate();
+                }
+            }
+            else
+            {
+                Entity.FixedUpdate();
+            }
+#else
             Entity.FixedUpdate();
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         void Update()
         {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.EntityBackground,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.EntityBackground))
+                return;
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.EntitiesAiEffects))
+            {
+                PortableRuntimeV2SourceTimings.Count(
+                    PortableRuntimeV2SourceTimingCounter.EntityUpdateDispatchCalls);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.EntityUpdate))
+            {
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.EntityUpdateCalls);
+#endif
             // Change entity type
             if (EntityType != lastEntityType)
             {
@@ -75,10 +197,56 @@ namespace DaggerfallWorkshop.Game.Entity
 
             // Exit when no entity set
             if (Entity == null)
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.EntityUpdate);
+#endif
                 return;
+            }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (PortableRuntimeV2DungeonEnemyDormancy.ShouldSkipDormantEntityDispatch(this, false))
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.EntityUpdate);
+#endif
+                return;
+            }
+#endif
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordMeaningfulWork(
+                PortableRuntimeV2FrameWorkSubsystem.EntityUpdate);
+#endif
 
             // Update entity
+#if UNITY_EDITOR
+            if (PortableRuntimeV2MobilePersonDiagnostics.IsCollectionEnabled && Entity is CivilianEntity)
+            {
+                using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope civilianUpdateTiming =
+                    PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                        PortableRuntimeV2MobilePersonTiming.CivilianEntityUpdate))
+                {
+                    PortableRuntimeV2MobilePersonDiagnostics.Count(
+                        PortableRuntimeV2MobilePersonCounter.CivilianEntityUpdateCalls);
+                    Entity.Update(this);
+                }
+            }
+            else
+            {
+                Entity.Update(this);
+            }
+#else
             Entity.Update(this);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         #endregion
@@ -298,6 +466,10 @@ namespace DaggerfallWorkshop.Game.Entity
 
         void SetEntityValue(DaggerfallEntity value)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (entity != value)
+                PortableRuntimeV2DungeonEnemyDormancy.Wake(this);
+#endif
             RaiseOnSetEntityHandler(entity, value);
             entity = value;
         }

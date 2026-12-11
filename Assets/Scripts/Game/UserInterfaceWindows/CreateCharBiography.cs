@@ -29,12 +29,12 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
     public class CreateCharBiography : DaggerfallPopupWindow
     {
         const string nativeImgName = "BIOG00I0.IMG";
-        const int questionLines = 2;
-        const int questionLineSpace = 11;
+        const float questionTextScale = 1.5f;
         const int questionLeft = 30;
         const int questionTop = 23;
-        const int questionWidth = 156;
-        const int questionHeight = 45;
+        const int questionMaxWidth = 276;
+        const float answerMaxTextScale = 1.35f;
+        const float answerUsableWidth = 126f;
         const int buttonCount = 10;
         const int buttonsLeft = 10;
         const int buttonsTop = 71;
@@ -44,7 +44,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
         int questionIndex = 0;
         Texture2D nativeTexture;
-        TextLabel[] questionLabels = new TextLabel[questionLines];
+        TextLabel questionLabel;
         Button[] answerButtons = new Button[buttonCount];
         TextLabel[] answerLabels = new TextLabel[buttonCount];
         BiogFile biogFile;
@@ -72,14 +72,14 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             NativePanel.BackgroundTexture = nativeTexture;
 
             // Set question text
-            questionLabels[0] = DaggerfallUI.AddTextLabel(DaggerfallUI.DefaultFont,
-                                                          new Vector2(questionLeft, questionTop),
-                                                          string.Empty,
-                                                          NativePanel);
-            questionLabels[1] = DaggerfallUI.AddTextLabel(DaggerfallUI.DefaultFont,
-                                                          new Vector2(questionLeft, questionTop + questionLineSpace),
-                                                          string.Empty,
-                                                          NativePanel);
+            questionLabel = DaggerfallUI.AddTextLabel(DaggerfallUI.DefaultFont,
+                                                      new Vector2(questionLeft, questionTop),
+                                                      string.Empty,
+                                                      NativePanel);
+            questionLabel.WrapText = true;
+            questionLabel.WrapWords = true;
+            questionLabel.MaxWidth = questionMaxWidth;
+            questionLabel.TextScale = questionTextScale;
             // Setup buttons
             for (int i = 0; i < buttonCount; i++)
             {
@@ -104,16 +104,26 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
         private void PopulateControls(BiogFile.Question question)
         {
-            questionLabels[0].Text = question.Text[0];
-            questionLabels[1].Text = question.Text[1];
+            string questionText = question.Text[0];
+            if (!string.IsNullOrEmpty(question.Text[1]))
+                questionText += " " + question.Text[1];
+            questionLabel.Text = questionText;
+
             for (int i = 0; i < question.Answers.Count; i++)
             {
-                answerLabels[i].Text = question.Answers[i].Text;
+                TextLabel label = answerLabels[i];
+                label.Text = question.Answers[i].Text;
+                label.TextScale = 1f;
+                float widthAtOne = label.TextWidth;
+                label.TextScale = widthAtOne > 0f
+                    ? Mathf.Clamp(answerUsableWidth / widthAtOne, 1f, answerMaxTextScale)
+                    : 1f;
             }
             // blank out remaining labels
             for (int i = question.Answers.Count; i < buttonCount; i++)
             {
                 answerLabels[i].Text = string.Empty;
+                answerLabels[i].TextScale = 1f;
             }
         }
 

@@ -14,6 +14,7 @@ using System;
 using System.IO;
 using System.Collections.Generic;
 using DaggerfallWorkshop.Game.UserInterface;
+using DaggerfallWorkshop.PortableRuntimeV2;
 using DaggerfallWorkshop.Game.MagicAndEffects;
 using DaggerfallWorkshop.Game.Formulas;
 using DaggerfallWorkshop.Game.Entity;
@@ -31,8 +32,8 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
     {
         #region UI Rects
 
-        protected Vector2 spellNameLabelPos = new Vector2(123, 2);
-        protected Vector2 spellPointsLabelPos = new Vector2(214, 2);
+        protected Vector2 spellNameLabelPos = new Vector2(123, 1);
+        protected Vector2 spellPointsLabelPos = new Vector2(214, 1);
         protected Vector2 spellCostLabelPos = new Vector2(76, 154);
         protected Vector2 goldLabelPos = new Vector2(116, 154);
 
@@ -83,6 +84,11 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
         protected SpellIconPickerWindow iconPicker;
 
+        // Port: the spell that was cast from this list last time.  The player
+        // expects it pre-selected when the book is opened again, even though
+        // sorting or swapping may have moved it.
+        string lastUsedSpellName;
+
         #endregion
 
         #region UI Textures
@@ -105,6 +111,20 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         protected const SoundClips closeSpellBook = SoundClips.PageTurn;
 
         protected bool buyMode = false;
+
+        // In buy mode there is no cast handler and no reorder buttons;
+        // A buys the selected spell instead.
+        static readonly ButtonHintSegment[] hintSpellBuy =
+        {
+            new ButtonHintSegment("DPad", "Select"),
+            new ButtonHintSegment("A", "Buy"),
+            new ButtonHintSegment("B", "Back"),
+        };
+
+        protected override ButtonHintSegment[] ButtonHintSegmentsOverride
+        {
+            get { return buyMode ? hintSpellBuy : null; }
+        }
         protected EffectBundleSettings renamedSpellSettings;
         protected int deleteSpellIndex = -1;
         protected KeyCode toggleClosedBinding;
@@ -169,6 +189,11 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
                 SetDefaults();
             }
 
+            // Restore the spell that was cast last time, after the list above
+            // has been rebuilt in its current order.
+            if (!buyMode)
+                SelectRememberedSpell();
+
             if (!buyMode)
                 DaggerfallUI.Instance.PlayOneShot(openSpellBook);
             else
@@ -200,6 +225,38 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
                 spellsListBox.SelectNone();
 
             UpdateSelection();
+        }
+
+        /// <summary>
+        /// Port: selects the spell that was cast last time.  The display list is
+        /// built from PlayerEntity.GetSpells() in its current order, so the list
+        /// index and the spell array index match.  When the spell is gone the
+        /// selection SetDefaults() made stays untouched.
+        /// </summary>
+        void SelectRememberedSpell()
+        {
+            if (string.IsNullOrEmpty(lastUsedSpellName) || spellsListBox.Count == 0)
+                return;
+
+            EffectBundleSettings[] spells = GameManager.Instance.PlayerEntity.GetSpells();
+            if (spells == null)
+                return;
+
+            int count = Mathf.Min(spells.Length, spellsListBox.Count);
+            for (int i = 0; i < count; i++)
+            {
+                if (spells[i].Name != lastUsedSpellName)
+                    continue;
+
+                spellsListBox.SelectIndex(i);
+                if (i < spellsListBox.ScrollIndex)
+                    spellsListBox.ScrollIndex = i;
+                else if (i >= spellsListBox.ScrollIndex + spellsListBox.RowsDisplayed)
+                    spellsListBox.ScrollIndex = i - spellsListBox.RowsDisplayed + 1;
+                spellsListScrollBar.ScrollIndex = spellsListBox.ScrollIndex;
+                UpdateSelection();
+                return;
+            }
         }
 
         public override void Update()
@@ -341,6 +398,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             mainPanel.BackgroundTexture = baseTexture;
             mainPanel.HorizontalAlignment = HorizontalAlignment.Center;
             mainPanel.VerticalAlignment = VerticalAlignment.Middle;
+            mainPanel.RightMargin = 1;
 
             // Spells list
             spellsListBox = new ListBox();
@@ -456,10 +514,17 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
         protected virtual void SetupLabels()
         {
+            float areaScale = PortableRuntimeV2TextScale.FactorFor("SPELLBOOK");
+            bool sdfFont = DaggerfallUI.DefaultFont != null && DaggerfallUI.DefaultFont.IsSDFCapable;
+            float nameScale = Mathf.Min(areaScale, sdfFont ? 1.20f : 1.05f);
+            float pointsScale = Mathf.Min(areaScale, sdfFont ? 1.25f : 1.15f);
+            float effectScale = Mathf.Min(areaScale, sdfFont ? 1.40f : 1.15f);
+
             // Spell name
             spellNameLabel = DaggerfallUI.AddTextLabel(DaggerfallUI.DefaultFont, spellNameLabelPos, string.Empty, mainPanel);
             spellNameLabel.ShadowColor = DaggerfallUI.DaggerfallAlternateShadowColor1;
             spellNameLabel.MaxCharacters = 18;
+            spellNameLabel.TextScale = nameScale;
             spellNameLabel.OnMouseClick += SpellNameLabel_OnMouseClick;
 
             // Spell cost
@@ -477,6 +542,8 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             {
                 spellPointsLabel = DaggerfallUI.AddTextLabel(DaggerfallUI.DefaultFont, spellPointsLabelPos, string.Empty, mainPanel);
                 spellPointsLabel.ShadowColor = DaggerfallUI.DaggerfallAlternateShadowColor1;
+                spellPointsLabel.HorizontalAlignment = HorizontalAlignment.Right;
+                spellPointsLabel.TextScale = pointsScale;
             }
 
             // Effect labels
@@ -487,6 +554,8 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
                 spellEffectLabels[i].MaxCharacters = 24;
                 spellEffectLabels[i].HorizontalAlignment = HorizontalAlignment.Center;
                 spellEffectLabels[i].ShadowColor = DaggerfallUI.DaggerfallAlternateShadowColor1;
+                spellEffectLabels[i].TextScale = effectScale;
+                spellEffectLabels[i].MaxWidth = 118;
 
                 if (i % 2 == 0)
                     spellEffectLabels[i].Position = new Vector2(0, 5);
@@ -543,7 +612,9 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
                 }
             }
 
-            // Update spell name label
+            // Update spell name label, keeping it clear of the spell points value.
+            if (spellPointsLabel != null)
+                spellNameLabel.MaxWidth = Mathf.Max(40, 258 - spellPointsLabel.TextWidth - 4 - 123);
             spellNameLabel.Text = spellSettings.Name;
 
             // Update effect labels
@@ -765,12 +836,40 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             UpdateSelection();
         }
 
+        static int portSpellbookTrace;
+
+        /// <summary>
+        /// Bounded, dormant diagnostic for the port's A-activation path.  It
+        /// records which stage of the owner handler ran and what the effect
+        /// manager answered, so a silent refusal can be told apart from a
+        /// handler that never reached the cast.
+        /// </summary>
+        static void PortSpellbookTrace(string stage, int index, int count, bool ready)
+        {
+            if (portSpellbookTrace >= 40)
+                return;
+            portSpellbookTrace++;
+            EntityEffectManager manager = GameManager.Instance.PlayerEffectManager;
+            Debug.Log("[PRV2 SPELLBOOK] stage=" + stage +
+                " index=" + index + " count=" + count +
+                " ready=" + (ready ? 1 : 0) +
+                " manager=" + (manager != null ? 1 : 0) +
+                " magicka=" + GameManager.Instance.PlayerEntity.CurrentMagicka);
+        }
+
         protected virtual void SpellsListBox_OnUseSelectedItem()
         {
             // Get spell settings and exit if spell index not found
             EffectBundleSettings spellSettings;
             if (!GameManager.Instance.PlayerEntity.GetSpell(spellsListBox.SelectedIndex, out spellSettings))
+            {
+                PortSpellbookTrace("no-spell", spellsListBox.SelectedIndex,
+                    spellsListBox.Count, false);
                 return;
+            }
+
+            // Port: remember this spell so the next open selects it again.
+            lastUsedSpellName = spellSettings.Name;
 
             // Lycanthropes cast for free
             bool noSpellPointCost = spellSettings.Tag == PlayerEntity.lycanthropySpellTag;
@@ -779,8 +878,15 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             EntityEffectManager playerEffectManager = GameManager.Instance.PlayerEffectManager;
             if (playerEffectManager)
             {
-                playerEffectManager.SetReadySpell(new EntityEffectBundle(spellSettings, GameManager.Instance.PlayerEntityBehaviour), noSpellPointCost);
+                bool ready = playerEffectManager.SetReadySpell(new EntityEffectBundle(spellSettings, GameManager.Instance.PlayerEntityBehaviour), noSpellPointCost);
+                PortSpellbookTrace(ready ? "ready" : "refused",
+                    spellsListBox.SelectedIndex, spellsListBox.Count, ready);
                 DaggerfallUI.Instance.PopToHUD();
+            }
+            else
+            {
+                PortSpellbookTrace("no-manager", spellsListBox.SelectedIndex,
+                    spellsListBox.Count, false);
             }
         }
 

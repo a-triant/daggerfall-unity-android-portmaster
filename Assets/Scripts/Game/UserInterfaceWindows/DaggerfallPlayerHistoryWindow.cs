@@ -6,31 +6,38 @@
 // Original Author: Numidium
 //
 // Notes:
-//
+// Port: the history text is scaled with the same factor as the log book
+// (DFU_TEXT_SCALE_HISTORY, default DFU_TEXT_SCALE_LOG) and word-wrapped to the
+// book page, because the stock 5x7 glyphs are unreadable on the 640x480
+// handheld. Paging now walks measured pages instead of a fixed 21 lines.
+// The right stick pages the book through the shared stick-scroll driver.
 
 using UnityEngine;
 using System;
-using System.Collections;
 using System.Collections.Generic;
-using DaggerfallConnect.Arena2;
 using DaggerfallWorkshop.Game.UserInterface;
-using DaggerfallWorkshop.Game.Items;
-using System.IO;
-using System.Text.RegularExpressions;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 {
-    public class DaggerfallPlayerHistoryWindow : DaggerfallPopupWindow
+    public class DaggerfallPlayerHistoryWindow : DaggerfallPopupWindow, IStickScrollable
     {
         const string nativeImgName = "LGBK00I0.IMG";
         const int extraLeading = 0;
-        const int maxPageLines = 21;
+
+        // Book page text area: the text starts at the stock position and is
+        // wrapped to the page instead of running off the right edge.
+        const int pageX = 20;
+        const int pageY = 25;
+        const int pageWidth = 272;
+        const int pageBottom = 176;
 
         Texture2D nativeTexture;
         DaggerfallFont currentFont;
         List<TextLabel> pageLabels = new List<TextLabel>();
-        int pageLines;
-        int pageStartLine = 0;
+        List<int> pageStarts = new List<int>();
+        int pageIndex = 0;
+        float textScale = 1f;
 
         bool isCloseWindowDeferred = false;
 
@@ -68,6 +75,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             exitButton.Hotkey = DaggerfallShortcut.GetBinding(DaggerfallShortcut.Buttons.HistoryExit);
             exitButton.OnKeyboardEvent += ExitButton_OnKeyboardEvent;
 
+            BuildPages();
             LayoutPage();
             DaggerfallUI.Instance.PlayOneShot(SoundClips.OpenBook);
 
@@ -112,7 +120,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         private void ExitButton_OnMouseClick(BaseScreenComponent sender, Vector2 position)
         {
             DaggerfallUI.Instance.PlayOneShot(SoundClips.ButtonClick);
-            pageStartLine = 0; // Go back to the first page
+            pageIndex = 0; // Go back to the first page
             CloseWindow();
         }
 
@@ -126,7 +134,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             else if (keyboardEvent.type == EventType.KeyUp && isCloseWindowDeferred)
             {
                 isCloseWindowDeferred = false;
-                pageStartLine = 0; // Go back to the first page
+                pageIndex = 0; // Go back to the first page
                 CloseWindow();
             }
         }
@@ -135,34 +143,109 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         {
             if (IsSetup)
             {
+                BuildPages();
                 LayoutPage();
                 DaggerfallUI.Instance.PlayOneShot(SoundClips.OpenBook);
+            }
+        }
+
+        /// <summary>
+        /// Right-stick paging. Same step as the page arrows and the mouse wheel,
+        /// negated so a stick pushed up moves back, exactly like the log book.
+        /// Returns false at the ends so the driver stops repeating.
+        /// </summary>
+        public bool StickScroll(int steps)
+        {
+            if (steps == 0)
+                return false;
+
+            bool moved = steps > 0 ? MovePreviousPage() : MoveNextPage();
+            if (moved)
+                LayoutPage();
+            return moved;
+        }
+
+        /// <summary>
+        /// Measures the wrapped back story and records the first entry of every
+        /// page. Page height depends on the scaled text, so a fixed line count
+        /// would either clip the last line or leave the page half empty.
+        /// </summary>
+        void BuildPages()
+        {
+            pageStarts.Clear();
+            pageStarts.Add(0);
+
+            textScale = PortableRuntimeV2TextScale.FactorFor("HISTORY");
+
+            List<string> story = BackStory();
+            if (story == null || story.Count == 0)
+                return;
+
+            TextLabel probe = new TextLabel(currentFont);
+            probe.TextScale = textScale;
+            probe.MaxWidth = pageWidth;
+            probe.WrapText = true;
+            probe.WrapWords = true;
+
+            int start = 0;
+            while (start < story.Count)
+            {
+                int height = 0;
+                int index = start;
+                while (index < story.Count)
+                {
+                    probe.Text = story[index];
+                    int lineHeight = Mathf.Max(1, probe.TextHeight);
+                    if (index > start && height + lineHeight > pageBottom - pageY)
+                        break;
+                    height += lineHeight + extraLeading;
+                    index++;
+                }
+                if (index == start)
+                    index = start + 1; // a single entry taller than the page
+                if (index >= story.Count)
+                    break;
+                pageStarts.Add(index);
+                start = index;
             }
         }
 
         void LayoutPage()
         {
             ClearPage();
-            pageLines = 0;
 
-            int x = 20, y = 25;
-            for (int i = pageStartLine; i < GameManager.Instance.PlayerEntity.BackStory.Count; i++)
+            List<string> story = BackStory();
+            if (story == null || story.Count == 0)
+                return;
+
+            pageIndex = Mathf.Clamp(pageIndex, 0, pageStarts.Count - 1);
+            int start = pageStarts[pageIndex];
+            int end = pageIndex + 1 < pageStarts.Count ? pageStarts[pageIndex + 1]
+                                                       : story.Count;
+            int y = pageY;
+
+            for (int i = start; i < end && i < story.Count; i++)
             {
-                TextLabel label = DaggerfallUI.AddTextLabel(currentFont, new Vector2(x, y), GameManager.Instance.PlayerEntity.BackStory[i], NativePanel);
+                TextLabel label = DaggerfallUI.AddTextLabel(currentFont, new Vector2(pageX, y), story[i], NativePanel);
+                label.TextScale = textScale;
+                label.MaxWidth = pageWidth;
+                label.WrapText = true;
+                label.WrapWords = true;
                 label.HorizontalAlignment = HorizontalAlignment.None;
                 label.TextColor = DaggerfallUI.DaggerfallDefaultTextColor;
                 label.ShadowColor = DaggerfallUI.DaggerfallDefaultShadowColor;
                 label.ShadowPosition = DaggerfallUI.DaggerfallDefaultShadowPos;
                 pageLabels.Add(label);
-                pageLines++;
 
-                if (pageLines == maxPageLines)
-                {
-                    break;
-                }
-
-                y += currentFont.GlyphHeight + extraLeading;
+                y += Mathf.Max(1, label.TextHeight) + extraLeading;
             }
+        }
+
+        List<string> BackStory()
+        {
+            if (GameManager.Instance == null || GameManager.Instance.PlayerEntity == null)
+                return null;
+            return GameManager.Instance.PlayerEntity.BackStory;
         }
 
         void ClearPage()
@@ -181,10 +264,9 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
         bool MoveNextPage()
         {
-            if (pageStartLine + maxPageLines < GameManager.Instance.PlayerEntity.BackStory.Count)
+            if (pageIndex + 1 < pageStarts.Count)
             {
-                pageStartLine += maxPageLines;
-
+                pageIndex++;
                 return true;
             }
 
@@ -193,10 +275,9 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
         bool MovePreviousPage()
         {
-            if (pageStartLine != 0)
+            if (pageIndex > 0)
             {
-                pageStartLine -= maxPageLines;
-
+                pageIndex--;
                 return true;
             }
 

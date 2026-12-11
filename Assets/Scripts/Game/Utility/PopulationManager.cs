@@ -15,6 +15,9 @@ using DaggerfallConnect.Arena2;
 using DaggerfallConnect.Utility;
 using DaggerfallWorkshop.Utility;
 using DaggerfallWorkshop.Game.Entity;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Game.Utility
 {
@@ -27,6 +30,35 @@ namespace DaggerfallWorkshop.Game.Utility
     public class PopulationManager : MonoBehaviour
     {
         #region Fields
+
+#if UNITY_EDITOR
+        // Benchmark-only control for holding the current mobile-person pool
+        // membership stable while leaving every existing actor and motor live.
+        // This is reset for every runtime session and is never compiled into a
+        // player build.
+        private static bool editorBenchmarkHoldPopulationMembership;
+        private static int editorBenchmarkHoldDeadlineFrame;
+        public const int EditorBenchmarkHoldPopulationMembershipLifetimeFrames = 12000;
+
+        public static bool EditorBenchmarkHoldPopulationMembership
+        {
+            get { return editorBenchmarkHoldPopulationMembership; }
+            set
+            {
+                editorBenchmarkHoldPopulationMembership = Application.isPlaying && value;
+                editorBenchmarkHoldDeadlineFrame = editorBenchmarkHoldPopulationMembership
+                    ? Time.frameCount + EditorBenchmarkHoldPopulationMembershipLifetimeFrames
+                    : 0;
+            }
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetEditorBenchmarkHoldPopulationMembership()
+        {
+            editorBenchmarkHoldPopulationMembership = false;
+            editorBenchmarkHoldDeadlineFrame = 0;
+        }
+#endif
 
         const float ticksPerSecond = 10;                        // How often population manager will tick per second
 
@@ -101,6 +133,33 @@ namespace DaggerfallWorkshop.Game.Utility
 
         private void Update()
         {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.Population,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Mobiles))
+                return;
+#endif
+#if UNITY_EDITOR
+            if (editorBenchmarkHoldPopulationMembership &&
+                Time.frameCount >= editorBenchmarkHoldDeadlineFrame)
+            {
+                EditorBenchmarkHoldPopulationMembership = false;
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.EntitiesAiEffects))
+            {
+                PortableRuntimeV2SourceTimings.Count(
+                    PortableRuntimeV2SourceTimingCounter.PopulationUpdateCalls);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.LocationUpdate))
+            {
+#endif
             // Increment update timer
             updateTimer += Time.deltaTime;
             if (updateTimer < (1f / ticksPerSecond))
@@ -120,8 +179,19 @@ namespace DaggerfallWorkshop.Game.Utility
             }
 
             // Update population
+#if UNITY_EDITOR
+            if (!EditorBenchmarkHoldPopulationMembership)
+                SpawnAvailableMobile();
+#else
             SpawnAvailableMobile();
+#endif
             UpdateMobiles();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         #endregion
@@ -163,6 +233,13 @@ namespace DaggerfallWorkshop.Game.Utility
                 poolItem.scheduleEnable = true;
 
                 populationPool[item] = poolItem;
+#if UNITY_EDITOR
+                if (PortableRuntimeV2MobilePersonDiagnostics.IsCollectionEnabled &&
+                    dfLocation != null &&
+                    string.Equals(dfLocation.Summary.RegionName, "Daggerfall"))
+                    PortableRuntimeV2MobilePersonDiagnostics.Count(
+                        PortableRuntimeV2MobilePersonCounter.PopulationSpawnSchedules);
+#endif
             }
         }
 
@@ -171,6 +248,22 @@ namespace DaggerfallWorkshop.Game.Utility
         /// </summary>
         void UpdateMobiles()
         {
+#if UNITY_EDITOR
+            bool tracePopulation = PortableRuntimeV2MobilePersonDiagnostics.IsCollectionEnabled &&
+                dfLocation != null &&
+                string.Equals(dfLocation.Summary.RegionName, "Daggerfall");
+            bool observeDaggerfallCityPopulation = tracePopulation &&
+                string.Equals(dfLocation.Summary.LocationName, "Daggerfall");
+            using (PortableRuntimeV2MobilePersonDiagnostics.TimingScope populationUpdateTiming = tracePopulation
+                ? PortableRuntimeV2MobilePersonDiagnostics.BeginScope(
+                    PortableRuntimeV2MobilePersonTiming.PopulationUpdateMobiles)
+                : default(PortableRuntimeV2MobilePersonDiagnostics.TimingScope))
+            {
+                if (tracePopulation)
+                    PortableRuntimeV2MobilePersonDiagnostics.Count(
+                        PortableRuntimeV2MobilePersonCounter.PopulationUpdateMobilesCalls);
+                int activeGameObjects = 0;
+#endif
             // Racial override can suppress population, e.g. transformed lycanthrope
             MagicAndEffects.MagicEffects.RacialOverrideEffect racialOverride = GameManager.Instance.PlayerEffectManager.GetRacialOverrideEffect();
             bool suppressPopulationSpawns = racialOverride != null && racialOverride.SuppressPopulationSpawns;
@@ -178,13 +271,25 @@ namespace DaggerfallWorkshop.Game.Utility
             bool isDaytime = DaggerfallUnity.Instance.WorldTime.Now.IsDay;
             for (int i = 0; i < populationPool.Count; i++)
             {
+#if UNITY_EDITOR
+                if (tracePopulation)
+                    PortableRuntimeV2MobilePersonDiagnostics.Count(
+                        PortableRuntimeV2MobilePersonCounter.PopulationPoolEntriesScanned);
+#endif
                 PoolItem poolItem = populationPool[i];
 
                 // Get distance to player
                 poolItem.distanceToPlayer = Vector3.Distance(playerGPS.transform.position, poolItem.npc.Motor.transform.position);
 
                 // Show pending mobiles when available
-                if (poolItem.active &&
+#if UNITY_EDITOR
+                bool holdPopulationMembership = EditorBenchmarkHoldPopulationMembership;
+#else
+                const bool holdPopulationMembership = false;
+#endif
+
+                if (!holdPopulationMembership &&
+                    poolItem.active &&
                     poolItem.scheduleEnable &&
                     AllowMobileActivationChange(ref poolItem) &&
                     isDaytime &&
@@ -210,18 +315,25 @@ namespace DaggerfallWorkshop.Game.Utility
                         poolItem.npc.Asset.transform.Translate(0, (size.y - 2f) * 0.52f, 0);
 
                     OnMobileNPCEnable?.Invoke(poolItem);
+#if UNITY_EDITOR
+                    if (tracePopulation)
+                        PortableRuntimeV2MobilePersonDiagnostics.Count(
+                            PortableRuntimeV2MobilePersonCounter.PopulationEnableEvents);
+#endif
                 }
 
                 // Mark for recycling
-                if (poolItem.npc.Motor.SeekCount > 4 ||
+                if (!holdPopulationMembership &&
+                    (poolItem.npc.Motor.SeekCount > 4 ||
                     poolItem.distanceToPlayer > recycleDistance ||
-                    !isDaytime)
+                    !isDaytime))
                 {
                     poolItem.scheduleRecycle = true;
                 }
 
                 // Recycle pending mobiles when available
-                if (poolItem.active && poolItem.scheduleRecycle && AllowMobileActivationChange(ref poolItem))
+                if (!holdPopulationMembership &&
+                    poolItem.active && poolItem.scheduleRecycle && AllowMobileActivationChange(ref poolItem))
                 {
                     poolItem.npc.Motor.gameObject.SetActive(false);
                     poolItem.active = false;
@@ -231,9 +343,19 @@ namespace DaggerfallWorkshop.Game.Utility
                         poolItem.npc.Asset.transform.localPosition = Vector3.zero;
 
                     OnMobileNPCDisable?.Invoke(poolItem);
+#if UNITY_EDITOR
+                    if (tracePopulation)
+                        PortableRuntimeV2MobilePersonDiagnostics.Count(
+                            PortableRuntimeV2MobilePersonCounter.PopulationRecycleEvents);
+#endif
                 }
 
                 populationPool[i] = poolItem;
+#if UNITY_EDITOR
+                if (observeDaggerfallCityPopulation && poolItem.active && poolItem.npc && poolItem.npc.Motor &&
+                    poolItem.npc.Motor.gameObject.activeInHierarchy)
+                    activeGameObjects++;
+#endif
 
                 // Do not render active mobile until it has made at least 1 full tile move
                 // This hides skating effect while unit aligning to navigation grid
@@ -244,6 +366,13 @@ namespace DaggerfallWorkshop.Game.Utility
                         billboardRenderer.enabled = (poolItem.npc.Motor.MoveCount > 0) ? true : false;
                 }
             }
+#if UNITY_EDITOR
+                if (observeDaggerfallCityPopulation)
+                    PortableRuntimeV2MobilePersonDiagnostics.ObservePopulation(
+                        activeGameObjects,
+                        populationPool.Count);
+            }
+#endif
         }
 
         // Gets next free pool item
@@ -292,6 +421,13 @@ namespace DaggerfallWorkshop.Game.Utility
 
             // Add to pool
             populationPool.Add(poolItem);
+#if UNITY_EDITOR
+            if (PortableRuntimeV2MobilePersonDiagnostics.IsCollectionEnabled &&
+                dfLocation != null &&
+                string.Equals(dfLocation.Summary.RegionName, "Daggerfall"))
+                PortableRuntimeV2MobilePersonDiagnostics.Count(
+                    PortableRuntimeV2MobilePersonCounter.PopulationPoolCreates);
+#endif
 
             OnMobileNPCCreate?.Invoke(poolItem);
 

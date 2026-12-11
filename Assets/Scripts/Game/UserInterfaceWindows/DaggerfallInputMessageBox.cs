@@ -17,6 +17,7 @@
 
 using DaggerfallConnect.Arena2;
 using DaggerfallWorkshop.Game.UserInterface;
+using DaggerfallWorkshop.PortableRuntimeV2;
 using UnityEngine;
 using System;
 using DaggerfallWorkshop.Utility;
@@ -30,10 +31,38 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
     {
         private Panel messagePanel = new Panel();
         private Panel textPanel = new Panel();
-        private MultiFormatTextLabel multiLineLabel = new MultiFormatTextLabel();
+        private MultiFormatTextLabel multiLineLabel = CreateScaledMultiLineLabel();
         private TextBox textBox = new TextBox();
-        private TextLabel textBoxLabel = new TextLabel();
+        private TextLabel textBoxLabel = CreateScaledTextBoxLabel();
         private Color parentPanelColor = Color.clear;
+
+        /// <summary>
+        /// The prompt of this window is drawn straight over the 3D scene - the
+        /// panel has no background in the castle and guard dialogs - so it is
+        /// the hardest text to read on a 640x480 panel. The device factor is
+        /// applied in the field initialiser, before any constructor calls
+        /// SetupBox(), because MultiFormatTextLabel lays its text out with the
+        /// scale that is active at SetText time and UpdatePanelSizes() then
+        /// sizes the panel from that layout.
+        /// </summary>
+        private static MultiFormatTextLabel CreateScaledMultiLineLabel()
+        {
+            MultiFormatTextLabel label = new MultiFormatTextLabel();
+            label.TextScale = PortableRuntimeV2TextScale.Factor;
+            // The stock shadow is dark olive, which disappears on the bright
+            // stone of the castle and dungeon interiors. A black one-pixel
+            // offset keeps yellow legible without changing the glyph colour.
+            label.ShadowColor = Color.black;
+            label.ShadowPosition = Vector2.one;
+            return label;
+        }
+
+        private static TextLabel CreateScaledTextBoxLabel()
+        {
+            TextLabel label = new TextLabel();
+            label.TextScale = PortableRuntimeV2TextScale.Factor;
+            return label;
+        }
 
         private int textPanelDistanceX = 0;             //horizontal distance between the text prompt / input & the multiline label
         private int textPanelDistanceY = 12;            //vertical distance between the text prompt / input & the multiline label  
@@ -143,7 +172,18 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             allowFreeScaling = false;
 
             if (useParchmentStyle)
+            {
                 DaggerfallUI.Instance.SetDaggerfallPopupStyle(DaggerfallUI.PopupStyle.Parchment, messagePanel);
+            }
+            else if (messagePanel.BackgroundColor == Color.clear)
+            {
+                // Without the parchment this prompt is drawn straight over the
+                // 3D scene: the castle guard asks his question over a bright
+                // stone wall and a lamp, and the yellow glyphs disappear even at
+                // the device text factor. A dark translucent fill keeps them
+                // legible and still shows the world behind.
+                messagePanel.BackgroundColor = new Color(0f, 0f, 0f, 0.55f);
+            }
 
             messagePanel.HorizontalAlignment = HorizontalAlignment.Center;
             if (showAtTopOfScreen)

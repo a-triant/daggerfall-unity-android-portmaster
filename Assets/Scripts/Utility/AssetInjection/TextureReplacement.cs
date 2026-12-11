@@ -526,14 +526,13 @@ namespace DaggerfallWorkshop.Utility.AssetInjection
                     uv = xml.GetVector2("uvX", "uvY", uv);
                 }
 
-                // Make material
-                Material material = MakeBillboardMaterial(renderMode);
+                // Make material. Static billboards that resolve to the same
+                // imported textures are visually identical, so they share one
+                // material instead of allocating a fresh copy per instance:
+                // a city otherwise ends up with thousands of one-off materials
+                // and a draw call for every single flat.
+                Material material = GetSharedBillboardMaterial(archive, renderMode, albedo, emission, isEmissive);
                 summary.Rect = new Rect(uv.x, uv.y, 1 - 2 * uv.x, 1 - 2 * uv.y);
-
-                // Set textures on material; emission is always overriden, with actual texture or null.
-                material.SetTexture(Uniforms.MainTex, albedo);
-                material.SetTexture(Uniforms.EmissionMap, isEmissive ? emission ?? albedo : null);
-                ToggleEmission(material, isEmissive);
 
                 // Import animation frames
                 var albedoTextures = new List<Texture2D>();
@@ -588,7 +587,7 @@ namespace DaggerfallWorkshop.Utility.AssetInjection
                 }
 
                 // Make material
-                Material material = MakeBillboardMaterial(renderMode);
+                Material material = MakeBillboardMaterial(archive, renderMode);
 
                 // Enable emission
                 ToggleEmission(material, importedTextures.IsEmissive |= emission != null);
@@ -1246,7 +1245,48 @@ namespace DaggerfallWorkshop.Utility.AssetInjection
             }
         }
 
-        private static Material MakeBillboardMaterial(string renderMode = null)
+        private static readonly Dictionary<string, Material> billboardMaterialCache =
+            new Dictionary<string, Material>(StringComparer.Ordinal);
+
+        private static int billboardMaterialCacheHits;
+        private static int billboardMaterialCacheMisses;
+
+        /// <summary>Diagnostics for the census: shared billboard materials.</summary>
+        public static int BillboardMaterialSharedCount { get { return billboardMaterialCache.Count; } }
+        public static int BillboardMaterialHits { get { return billboardMaterialCacheHits; } }
+        public static int BillboardMaterialMisses { get { return billboardMaterialCacheMisses; } }
+
+        private static Material GetSharedBillboardMaterial(
+            int archive,
+            string renderMode,
+            Texture2D albedo,
+            Texture2D emission,
+            bool isEmissive)
+        {
+            string key = archive.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" +
+                (renderMode ?? string.Empty) + "|" +
+                (isEmissive ? "1" : "0") + "|" +
+                (albedo != null ? albedo.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "0") + "|" +
+                (emission != null ? emission.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "0");
+
+            Material material;
+            if (billboardMaterialCache.TryGetValue(key, out material) && material != null)
+            {
+                billboardMaterialCacheHits++;
+                return material;
+            }
+
+            material = MakeBillboardMaterial(archive, renderMode);
+            // Emission is always overridden, with the actual texture or null.
+            material.SetTexture(Uniforms.MainTex, albedo);
+            material.SetTexture(Uniforms.EmissionMap, isEmissive ? emission ?? albedo : null);
+            ToggleEmission(material, isEmissive);
+            billboardMaterialCache[key] = material;
+            billboardMaterialCacheMisses++;
+            return material;
+        }
+
+        private static Material MakeBillboardMaterial(int archive, string renderMode = null)
         {
             // Parse blendMode from string or use Cutout if no custom blendMode specified
             MaterialReader.CustomBlendMode blendMode =
@@ -1256,7 +1296,7 @@ namespace DaggerfallWorkshop.Utility.AssetInjection
 
             // Use Daggerfall/Billboard material for standard cutout billboards or create a Standard material if using any other custom blendMode
             if (blendMode == MaterialReader.CustomBlendMode.Cutout)
-                return MaterialReader.CreateBillboardMaterial();
+                return MaterialReader.CreateBillboardMaterial(archive);
             else
                 return MaterialReader.CreateStandardMaterial(blendMode);
         }

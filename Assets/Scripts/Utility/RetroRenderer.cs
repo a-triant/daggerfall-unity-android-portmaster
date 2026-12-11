@@ -11,6 +11,9 @@
 
 using DaggerfallWorkshop.Game;
 using UnityEngine;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Utility
 {
@@ -368,6 +371,12 @@ namespace DaggerfallWorkshop.Utility
         {
             sky = GameManager.Instance.SkyRig.GetComponent<DaggerfallSky>();
             retroPresenter = GameManager.Instance.RetroPresenter;
+
+            // The launcher runs with retro rendering off; release its targets at
+            // startup instead of waiting for the first viewport or setting change.
+            bool retroEnabled = DaggerfallUnity.Settings != null &&
+                                DaggerfallUnity.Settings.RetroRenderingMode != 0;
+            ApplyRetroAssetPolicy(retroEnabled);
         }
 
         public void UpdateSettings()
@@ -413,10 +422,15 @@ namespace DaggerfallWorkshop.Utility
 
         public void UpdateRenderTarget()
         {
+            bool retroEnabled = DaggerfallUnity.Settings != null &&
+                                DaggerfallUnity.Settings.RetroRenderingMode != 0;
+            ApplyRetroAssetPolicy(retroEnabled);
+
             // Disable retro target texture when retro mode disabled
-            if (DaggerfallUnity.Settings.RetroRenderingMode == 0)
+            if (!retroEnabled)
             {
-                GameManager.Instance.MainCamera.targetTexture = null;
+                if (GameManager.Instance.MainCamera != null)
+                    GameManager.Instance.MainCamera.targetTexture = null;
                 return;
             }
 
@@ -443,6 +457,66 @@ namespace DaggerfallWorkshop.Utility
                     retroTexture = GameManager.Instance.MainCamera.targetTexture = RetroTexture320x200;
                 else if (retroMode == 2 && RetroTexture640x400)
                     retroTexture = GameManager.Instance.MainCamera.targetTexture = RetroTexture640x400;
+            }
+        }
+
+        /// <summary>
+        /// Retro render targets are Resources assets and stay allocated even
+        /// when retro rendering is disabled, which is the launcher default.
+        /// Unload them while off and reload them the moment retro is enabled,
+        /// so the setting keeps working exactly as it did.
+        /// </summary>
+        private void ApplyRetroAssetPolicy(bool retroEnabled)
+        {
+            if (retroEnabled)
+            {
+                if (RetroTexture320x200 == null)
+                    RetroTexture320x200 = Resources.Load<RenderTexture>("RetroTarget320x200");
+                if (RetroTexture320x200_HUD == null)
+                    RetroTexture320x200_HUD = Resources.Load<RenderTexture>("RetroTarget320x200_HUD");
+                if (RetroTexture640x400 == null)
+                    RetroTexture640x400 = Resources.Load<RenderTexture>("RetroTarget640x400");
+                if (RetroTexture640x400_HUD == null)
+                    RetroTexture640x400_HUD = Resources.Load<RenderTexture>("RetroTarget640x400_HUD");
+                if (RetroPresentationTarget == null)
+                    RetroPresentationTarget = Resources.Load<RenderTexture>("RetroPresentation");
+                if (retroPresenter != null && retroPresenter.RetroPresentationSource == null)
+                    retroPresenter.RetroPresentationSource = Resources.Load<RenderTexture>("RetroPresentation");
+                return;
+            }
+
+            ReleaseRetroTexture(ref RetroTexture320x200);
+            ReleaseRetroTexture(ref RetroTexture320x200_HUD);
+            ReleaseRetroTexture(ref RetroTexture640x400);
+            ReleaseRetroTexture(ref RetroTexture640x400_HUD);
+            ReleaseRetroTexture(ref RetroPresentationTarget);
+            if (retroPresenter != null && retroPresenter.RetroPresentationSource != null)
+            {
+                RenderTexture source = retroPresenter.RetroPresentationSource;
+                retroPresenter.RetroPresentationSource = null;
+                ReleaseRetroTextureAsset(source);
+            }
+        }
+
+        private static void ReleaseRetroTexture(ref RenderTexture texture)
+        {
+            if (texture == null)
+                return;
+            RenderTexture released = texture;
+            texture = null;
+            ReleaseRetroTextureAsset(released);
+        }
+
+        private static void ReleaseRetroTextureAsset(RenderTexture texture)
+        {
+            if (texture == null)
+                return;
+            try
+            {
+                Resources.UnloadAsset(texture);
+            }
+            catch (System.Exception)
+            {
             }
         }
 
@@ -481,6 +555,12 @@ namespace DaggerfallWorkshop.Utility
 
         private void Update()
         {
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.PresentationRenderSource))
+            {
+#endif
             // Do nothing if retro mode disabled
             if (retroMode == 0)
                 return;
@@ -489,20 +569,53 @@ namespace DaggerfallWorkshop.Utility
             // Sky may not be enabled at startup (e.g starting in dungeon) so need to check
             // Does nothing when retro world setting disabled as this behaviour is also disabled
             if (sky && sky.SkyCamera && retroTexture && sky.SkyCamera.targetTexture != retroTexture)
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                    PortableRuntimeV2FrameWorkOperation.RendererStateWrites);
+#endif
                 sky.SkyCamera.targetTexture = retroTexture;
+            }
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         private void OnPostRender()
         {
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.PresentationRenderSource))
+            {
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordCallback(
+                PortableRuntimeV2FrameWorkSubsystem.CameraPresentationUpdate);
+#endif
             // Do nothing if retro mode disabled or texture not set
             if (retroMode == 0 || !retroTexture || !RetroPresentationTarget || !postprocessMaterial)
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.CameraPresentationUpdate);
+#endif
                 return;
+            }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordMeaningfulWork(
+                PortableRuntimeV2FrameWorkSubsystem.CameraPresentationUpdate);
+#endif
 
             // Blit to presentation rendertexture with postprocess material
             if (enablePostprocessing)
                 Graphics.Blit(retroTexture, RetroPresentationTarget, postprocessMaterial);
             else
                 Graphics.Blit(retroTexture, RetroPresentationTarget);
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
     }
 }

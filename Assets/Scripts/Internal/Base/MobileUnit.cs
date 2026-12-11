@@ -143,7 +143,12 @@ namespace DaggerfallWorkshop
             // Only change if in a different state
             MobileStates currentState = EnemyState;
             if (currentState != newState)
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyDormancy.Wake(this);
+#endif
                 ApplyEnemyStateChange(currentState, EnemyState = newState);
+            }
         }
 
         /// <summary>

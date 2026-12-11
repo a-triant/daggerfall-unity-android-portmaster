@@ -28,6 +28,7 @@ namespace DaggerfallWorkshop.Game.UserInterface
     public class LeftRightSpinner : Panel
     {
         const string nativeImgName = "CHAR03I1.IMG";
+        const float valueTextScale = 1.2f;
 
         Texture2D nativeTexture;
         Button leftButton = new Button();
@@ -92,9 +93,10 @@ namespace DaggerfallWorkshop.Game.UserInterface
 
             // Add value label
             Components.Add(valueLabel);
-            valueLabel.Position = new Vector2(0, 2);
+            valueLabel.Position = new Vector2(0, 1);
             valueLabel.Size = new Vector2(15, 9);
             valueLabel.HorizontalAlignment = HorizontalAlignment.Center;
+            valueLabel.TextScale = valueTextScale;
             valueLabel.ShadowColor = DaggerfallUI.DaggerfallAlternateShadowColor1;
             SetValue(this.value);
         }

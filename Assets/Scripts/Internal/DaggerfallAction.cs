@@ -462,6 +462,10 @@ namespace DaggerfallWorkshop
         /// </summary>
         public static void Move(GameObject triggerObj, DaggerfallAction thisAction)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyRootCulling.SuspendForWorldMutation(
+                Mathf.Max(0f, thisAction.Duration));
+#endif
             if (thisAction.CurrentState == ActionState.Start)
             {
                 thisAction.CurrentState = ActionState.PlayingForward;

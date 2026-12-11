@@ -99,6 +99,7 @@ namespace DaggerfallWorkshop.Game.UserInterface
                 statPanels[i] = DaggerfallUI.AddPanel(new Rect(panelPos.x, panelPos.y, panelSize.x, panelSize.y), this);
                 statLabels[i] = DaggerfallUI.AddTextLabel(font, Vector2.zero, string.Empty, statPanels[i]);
                 statLabels[i].HorizontalAlignment = HorizontalAlignment.Center;
+                statLabels[i].TextScale = 1.2f;
                 statLabels[i].ShadowColor = DaggerfallUI.DaggerfallAlternateShadowColor1;
                 if (!onCharacterSheet)
                     panelPos.y += 22f;

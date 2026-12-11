@@ -280,6 +280,10 @@ namespace DaggerfallWorkshop
             if (activatedByPlayer)
                 ExecuteActionOnToggle();
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyRootCulling
+                .SuspendForWorldMutation(Mathf.Max(0f, duration * scale));
+#endif
             // Tween rotation
             Hashtable rotateParams = __ExternalAssets.iTween.Hash(
                 "amount", new Vector3(0f, OpenAngle * scale / 360f, 0f),
@@ -314,6 +318,10 @@ namespace DaggerfallWorkshop
             if (IsClosed)
                 return;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyRootCulling
+                .SuspendForWorldMutation(Mathf.Max(0f, duration));
+#endif
             // Tween rotation
             Hashtable rotateParams = __ExternalAssets.iTween.Hash(
                 "rotation", startingRotation.eulerAngles,

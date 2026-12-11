@@ -15,6 +15,9 @@ using DaggerfallWorkshop.Game.MagicAndEffects;
 using System.Collections.Generic;
 using DaggerfallWorkshop.Utility;
 using System.Linq;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS || PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Game
 {
@@ -28,6 +31,24 @@ namespace DaggerfallWorkshop.Game
     [RequireComponent(typeof(CharacterController))]
     public class EnemyMotor : MonoBehaviour
     {
+
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+        bool ShouldSkipDiagnosticPhysicsQuery()
+        {
+            return PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                PortableRuntimeV2ToolboxFeature.NonPlayerPhysicsQueries,
+                this,
+                PortableRuntimeV2ToolboxLocality.Enemies);
+        }
+
+        bool ShouldSkipDiagnosticCharacterControllerMove()
+        {
+            return PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                PortableRuntimeV2ToolboxFeature.NonPlayerCharacterController,
+                this,
+                PortableRuntimeV2ToolboxLocality.Enemies);
+        }
+#endif
 
         #region Member Variables
 
@@ -86,14 +107,99 @@ namespace DaggerfallWorkshop.Game
 
         #region Auto Properties
 
-        public bool IsLevitating { get; set; }      // Is this enemy levitating
-        public bool IsHostile { get; set; }         // Is this enemy hostile to the player
-        public float KnockbackSpeed { get; set; }   // While non-zero, this enemy will be knocked back at this speed
+        bool isLevitating;
+        bool isHostile;
+        float knockbackSpeed;
+        int giveUpTimer;
+        EntityEffectBundle selectedSpell;
+        bool bashing;
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        void WakeDormantSenses()
+        {
+            PortableRuntimeV2DungeonEnemyDormancy.Wake(this);
+        }
+#endif
+
+        public bool IsLevitating
+        {
+            get { return isLevitating; }
+            set
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (value && !isLevitating)
+                    WakeDormantSenses();
+#endif
+                isLevitating = value;
+            }
+        }      // Is this enemy levitating
+
+        public bool IsHostile
+        {
+            get { return isHostile; }
+            set
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (isHostile != value)
+                    WakeDormantSenses();
+#endif
+                isHostile = value;
+            }
+        }         // Is this enemy hostile to the player
+
+        public float KnockbackSpeed
+        {
+            get { return knockbackSpeed; }
+            set
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (value > 0f)
+                    WakeDormantSenses();
+#endif
+                knockbackSpeed = value;
+            }
+        }   // While non-zero, this enemy will be knocked back at this speed
+
         public Vector3 KnockbackDirection { get; set; } // Direction to travel while being knocked back
-        public bool Bashing { get; private set; }   // Is this enemy bashing a door
-        public int GiveUpTimer { get; set; }        // Timer for enemy giving up pursuit of target
+        public bool Bashing
+        {
+            get { return bashing; }
+            private set
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (value && !bashing)
+                    WakeDormantSenses();
+#endif
+                bashing = value;
+            }
+        }   // Is this enemy bashing a door
+
+        public int GiveUpTimer
+        {
+            get { return giveUpTimer; }
+            set
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (giveUpTimer != value && value != 0)
+                    WakeDormantSenses();
+#endif
+                giveUpTimer = value;
+            }
+        }        // Timer for enemy giving up pursuit of target
+
         public bool ObstacleDetected { get; private set; }
-        public EntityEffectBundle SelectedSpell { get; set; }
+        public EntityEffectBundle SelectedSpell
+        {
+            get { return selectedSpell; }
+            set
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if (selectedSpell != value && value != null)
+                    WakeDormantSenses();
+#endif
+                selectedSpell = value;
+            }
+        }
         public bool CanAct { get; set; }
         public float LastGroundedY { get; set; }    // Used for fall damage
         public bool Falls { get; private set; }
@@ -154,8 +260,53 @@ namespace DaggerfallWorkshop.Game
 
         void FixedUpdate()
         {
-            if (GameManager.Instance.DisableAI)
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.EnemyMotor,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Enemies))
                 return;
+#endif
+#if UNITY_EDITOR
+            using DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.Scope fixedUpdateAttributionTiming =
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.BeginScope(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.EnemyMotor);
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.EntitiesAiEffects))
+            {
+                PortableRuntimeV2SourceTimings.Count(
+                    PortableRuntimeV2SourceTimingCounter.EnemyMotorCalls);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordCallback(
+            PortableRuntimeV2FrameWorkSubsystem.EnemyAiFixedUpdate);
+#endif
+#if UNITY_EDITOR
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution
+                .ShouldSuppressMeaningfulWork(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.EnemyMotor))
+            {
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.EnemyAiFixedUpdate);
+                return;
+            }
+#endif
+            if (GameManager.Instance.DisableAI)
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.EnemyAiFixedUpdate);
+#endif
+                return;
+            }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordMeaningfulWork(
+                PortableRuntimeV2FrameWorkSubsystem.EnemyAiFixedUpdate);
+#endif
 
             flies = CanFly();
             CanAct = true;
@@ -175,6 +326,9 @@ namespace DaggerfallWorkshop.Game
             OpenDoors();
             HeightAdjust();
         }
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         #endregion
 
         #region Public Methods
@@ -222,7 +376,28 @@ namespace DaggerfallWorkshop.Game
         {
             RaycastHit hit;
             Ray ray = new Ray(transform.position, Vector3.down);
-            if (Physics.Raycast(ray, out hit, distance, DFULayerMasks.CorporealMask))
+            bool didHit;
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (ShouldSkipDiagnosticPhysicsQuery())
+            {
+                didHit = false;
+                hit = default(RaycastHit);
+            }
+            else
+#endif
+                didHit = Physics.Raycast(ray, out hit, distance, DFULayerMasks.CorporealMask);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsRaycasts);
+#endif
+#if UNITY_EDITOR
+            PortableRuntimeV2EnemyPhysicsQueryDiagnostics.Record(
+                PortableRuntimeV2EnemyPhysicsQuerySite.MotorFindGroundRay,
+                PortableRuntimeV2EnemyPhysicsQueryReason.Default,
+                this, null, didHit, PortableRuntimeV2EnemyPhysicsQueryKind.Ray,
+                ray.origin, Vector3.zero, ray.direction, distance, 0f, DFULayerMasks.CorporealMask);
+#endif
+            if (didHit)
                 return hit.point;
 
             return transform.position;
@@ -293,9 +468,23 @@ namespace DaggerfallWorkshop.Game
                 if (swims)
                     WaterMove(motion);
                 else if (flies || IsLevitating)
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                {
+                    if (!ShouldSkipDiagnosticCharacterControllerMove())
+                        controller.Move(motion * Time.deltaTime);
+                }
+#else
                     controller.Move(motion * Time.deltaTime);
+#endif
                 else
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                {
+                    if (!ShouldSkipDiagnosticCharacterControllerMove())
+                        controller.SimpleMove(motion);
+                }
+#else
                     controller.SimpleMove(motion);
+#endif
 
                 // Remove remaining knockback and restore animation
                 if (GameManager.ClassicUpdate)
@@ -330,11 +519,21 @@ namespace DaggerfallWorkshop.Game
                 Vector3 velocity = controller.velocity * 0.97f; //gradually slow x/z movement
                 velocity.y = -1; //slow downward fall
                 Vector3 move = velocity * Time.deltaTime;
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                if (!ShouldSkipDiagnosticCharacterControllerMove())
+                    controller.Move(move);
+#else
                 controller.Move(move);
+#endif
             }
             else if (!flies && !swims && !IsLevitating && !controller.isGrounded)
             {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                if (!ShouldSkipDiagnosticCharacterControllerMove())
+                    controller.SimpleMove(Vector3.zero);
+#else
                 controller.SimpleMove(Vector3.zero);
+#endif
                 Falls = true;
 
                 // Only cancel movement if actually falling. Sometimes mobiles can get stuck where they are !isGrounded but SimpleMove(Vector3.zero) doesn't help.
@@ -346,7 +545,12 @@ namespace DaggerfallWorkshop.Game
 
             if (flyerFalls && flies && !IsLevitating && !entity.IsSlowFalling)
             {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                if (!ShouldSkipDiagnosticCharacterControllerMove())
+                    controller.SimpleMove(Vector3.zero);
+#else
                 controller.SimpleMove(Vector3.zero);
+#endif
                 Falls = true;
             }
         }
@@ -676,7 +880,28 @@ namespace DaggerfallWorkshop.Game
                 return false;
 
             RaycastHit hit;
-            if (Physics.SphereCast(transform.position, controller.radius / 2, sphereCastDir, out hit, dist, ignoreMaskForShooting))
+            bool didHit;
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (ShouldSkipDiagnosticPhysicsQuery())
+            {
+                didHit = false;
+                hit = default(RaycastHit);
+            }
+            else
+#endif
+                didHit = Physics.SphereCast(transform.position, controller.radius / 2, sphereCastDir, out hit, dist, ignoreMaskForShooting);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsSphereCasts);
+#endif
+#if UNITY_EDITOR
+            PortableRuntimeV2EnemyPhysicsQueryDiagnostics.Record(
+                PortableRuntimeV2EnemyPhysicsQuerySite.MotorClearPathSphere,
+                PortableRuntimeV2EnemyPhysicsQueryReason.Default,
+                this, senses.Target, didHit, PortableRuntimeV2EnemyPhysicsQueryKind.SphereCast,
+                transform.position, sphereCastDir, sphereCastDir, dist, controller.radius / 2, ignoreMaskForShooting);
+#endif
+            if (didHit)
             {
                 DaggerfallEntityBehaviour hitTarget = hit.transform.GetComponent<DaggerfallEntityBehaviour>();
                 if (hitTarget == senses.Target)
@@ -716,7 +941,20 @@ namespace DaggerfallWorkshop.Game
             }
 
             Vector3 shootOrigin = transform.position + sphereCastDir * originDistance;
-            bool isSpaceInsufficient = Physics.CheckSphere(shootOrigin, radius, ignoreMaskForShooting);
+            bool isSpaceInsufficient;
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (ShouldSkipDiagnosticPhysicsQuery())
+                isSpaceInsufficient = false;
+            else
+#endif
+                isSpaceInsufficient = Physics.CheckSphere(shootOrigin, radius, ignoreMaskForShooting);
+#if UNITY_EDITOR
+            PortableRuntimeV2EnemyPhysicsQueryDiagnostics.Record(
+                PortableRuntimeV2EnemyPhysicsQuerySite.MotorProjectileCheckSphere,
+                PortableRuntimeV2EnemyPhysicsQueryReason.Default,
+                this, senses.Target, isSpaceInsufficient, PortableRuntimeV2EnemyPhysicsQueryKind.CheckSphere,
+                shootOrigin, Vector3.zero, Vector3.zero, 0f, radius, ignoreMaskForShooting);
+#endif
             if (myCollider)
                 myCollider.enabled = myColliderWasEnabled;
 
@@ -724,7 +962,28 @@ namespace DaggerfallWorkshop.Game
                 return false;
 
             RaycastHit hit;
-            if (Physics.SphereCast(shootOrigin, radius, sphereCastDir, out hit, sphereCastDist, ignoreMaskForShooting))
+            bool projectilePathHit;
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (ShouldSkipDiagnosticPhysicsQuery())
+            {
+                projectilePathHit = false;
+                hit = default(RaycastHit);
+            }
+            else
+#endif
+                projectilePathHit = Physics.SphereCast(shootOrigin, radius, sphereCastDir, out hit, sphereCastDist, ignoreMaskForShooting);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsSphereCasts);
+#endif
+#if UNITY_EDITOR
+            PortableRuntimeV2EnemyPhysicsQueryDiagnostics.Record(
+                PortableRuntimeV2EnemyPhysicsQuerySite.MotorProjectileSphere,
+                PortableRuntimeV2EnemyPhysicsQueryReason.Default,
+                this, senses.Target, projectilePathHit, PortableRuntimeV2EnemyPhysicsQueryKind.SphereCast,
+                shootOrigin, sphereCastDir, sphereCastDir, sphereCastDist, radius, ignoreMaskForShooting);
+#endif
+            if (projectilePathHit)
             {
                 DaggerfallEntityBehaviour hitTarget = hit.transform.GetComponent<DaggerfallEntityBehaviour>();
 
@@ -992,7 +1251,14 @@ namespace DaggerfallWorkshop.Game
                 if (swims)
                     WaterMove(motion);
                 else
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                {
+                    if (!ShouldSkipDiagnosticCharacterControllerMove())
+                        controller.Move(motion * Time.deltaTime);
+                }
+#else
                     controller.Move(motion * Time.deltaTime);
+#endif
             }
         }
 
@@ -1151,7 +1417,28 @@ namespace DaggerfallWorkshop.Game
             Vector3 p1 = transform.position + (Vector3.up * -originalHeight * 0.1388F);
             Vector3 p2 = p1 + (Vector3.up * Mathf.Min(originalHeight, doorCrouchingHeight) / 2);
 
-            if (Physics.CapsuleCast(p1, p2, controller.radius / 2, direction, out hit, checkDistance, ignoreMaskForObstacles))
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsCapsuleCasts);
+#endif
+            bool obstacleCastHit;
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (ShouldSkipDiagnosticPhysicsQuery())
+            {
+                obstacleCastHit = false;
+                hit = default(RaycastHit);
+            }
+            else
+#endif
+                obstacleCastHit = Physics.CapsuleCast(p1, p2, controller.radius / 2, direction, out hit, checkDistance, ignoreMaskForObstacles);
+#if UNITY_EDITOR
+            PortableRuntimeV2EnemyPhysicsQueryDiagnostics.Record(
+                PortableRuntimeV2EnemyPhysicsQuerySite.MotorObstacleCapsule,
+                PortableRuntimeV2EnemyPhysicsQueryReason.Default,
+                this, senses.Target, obstacleCastHit, PortableRuntimeV2EnemyPhysicsQueryKind.CapsuleCast,
+                p1, p2, direction, checkDistance, controller.radius / 2, ignoreMaskForObstacles);
+#endif
+            if (obstacleCastHit)
             {
                 // Debug.DrawRay(transform.position, direction, Color.red, 2.0f);
                 ObstacleDetected = true;
@@ -1188,7 +1475,25 @@ namespace DaggerfallWorkshop.Game
                     p1 = transform.position + (Vector3.up * -originalHeight * 0.25f);
                     p2 = p1 + (Vector3.up * originalHeight * 0.75f);
 
-                    if (!Physics.CapsuleCast(p1, p2, controller.radius / 2, direction, checkDistance))
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                    PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                        PortableRuntimeV2FrameWorkOperation.PhysicsCapsuleCasts);
+#endif
+                    bool slopeCastHit;
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+                    if (ShouldSkipDiagnosticPhysicsQuery())
+                        slopeCastHit = false;
+                    else
+#endif
+                        slopeCastHit = Physics.CapsuleCast(p1, p2, controller.radius / 2, direction, checkDistance);
+#if UNITY_EDITOR
+                    PortableRuntimeV2EnemyPhysicsQueryDiagnostics.Record(
+                        PortableRuntimeV2EnemyPhysicsQuerySite.MotorSlopeCapsule,
+                        PortableRuntimeV2EnemyPhysicsQueryReason.Default,
+                        this, senses.Target, slopeCastHit, PortableRuntimeV2EnemyPhysicsQueryKind.CapsuleCast,
+                        p1, p2, direction, checkDistance, controller.radius / 2, Physics.DefaultRaycastLayers);
+#endif
+                    if (!slopeCastHit)
                     {
                         ObstacleDetected = false;
                         foundUpwardSlope = true;
@@ -1216,7 +1521,29 @@ namespace DaggerfallWorkshop.Game
             Ray ray = new Ray(rayOrigin + direction, Vector3.down);
             RaycastHit hit;
 
-            fallDetected = !Physics.Raycast(ray, out hit, (originalHeight * 0.5f) + 1.5f, DFULayerMasks.CorporealMask);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsRaycasts);
+#endif
+            float maxDistance = (originalHeight * 0.5f) + 1.5f;
+            bool groundHit;
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (ShouldSkipDiagnosticPhysicsQuery())
+            {
+                groundHit = false;
+                hit = default(RaycastHit);
+            }
+            else
+#endif
+                groundHit = Physics.Raycast(ray, out hit, maxDistance, DFULayerMasks.CorporealMask);
+#if UNITY_EDITOR
+            PortableRuntimeV2EnemyPhysicsQueryDiagnostics.Record(
+                PortableRuntimeV2EnemyPhysicsQuerySite.MotorFallRay,
+                PortableRuntimeV2EnemyPhysicsQueryReason.Default,
+                this, senses.Target, groundHit, PortableRuntimeV2EnemyPhysicsQueryKind.Ray,
+                ray.origin, Vector3.zero, ray.direction, maxDistance, 0f, DFULayerMasks.CorporealMask);
+#endif
+            fallDetected = !groundHit;
         }
 
         /// <summary>
@@ -1338,7 +1665,12 @@ namespace DaggerfallWorkshop.Game
                 {
                     motion.y = 0;
                 }
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (!ShouldSkipDiagnosticCharacterControllerMove())
                 controller.Move(motion * Time.deltaTime);
+#else
+            controller.Move(motion * Time.deltaTime);
+#endif
             }
         }
 

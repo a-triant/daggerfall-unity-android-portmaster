@@ -95,6 +95,15 @@ namespace DaggerfallWorkshop.Game
 
         void FixedUpdate()
         {
+#if UNITY_EDITOR
+            using DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.Scope fixedUpdateAttributionTiming =
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.BeginScope(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.PlayerFootsteps);
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution
+                .ShouldSuppressMeaningfulWork(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.PlayerFootsteps))
+                return;
+#endif
 
             //this condition helps prevent making a nuisance footstep noise when the player first
             //loads a save, or into an interior or exterior location

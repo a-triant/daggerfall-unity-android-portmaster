@@ -12,6 +12,9 @@
 using DaggerfallWorkshop.Game;
 using DaggerfallWorkshop.Game.UserInterface;
 using UnityEngine;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Utility
 {
@@ -34,6 +37,12 @@ namespace DaggerfallWorkshop.Utility
 
         private void Update()
         {
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.PresentationRenderSource))
+            {
+#endif
             // HUD must be created
             if (DaggerfallUI.Instance.DaggerfallHUD == null)
                 return;
@@ -65,6 +74,9 @@ namespace DaggerfallWorkshop.Utility
                 // Set standard viewport area
                 SetViewport(standardViewportRect);
             }
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         void SetViewport(Rect rect)
@@ -72,6 +84,11 @@ namespace DaggerfallWorkshop.Utility
             // Do nothing if viewport rect hasn't changed
             if (rect == lastViewportRect)
                 return;
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.RendererStateWrites);
+#endif
 
             // Set viewport rect to camera
             if (camera)

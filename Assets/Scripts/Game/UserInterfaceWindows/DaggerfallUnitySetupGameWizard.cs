@@ -28,6 +28,7 @@ using DaggerfallWorkshop.Game.Player;
 using DaggerfallWorkshop.Game.Entity;
 using DaggerfallWorkshop.Game.Items;
 using DaggerfallWorkshop.Game.Utility.ModSupport;
+using DaggerfallWorkshop.PortableRuntimeV2;
 using DaggerfallWorkshop.Utility.AssetInjection;
 
 namespace DaggerfallWorkshop.Game.UserInterfaceWindows
@@ -60,6 +61,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         TextLabel helpLabel = new TextLabel();
         Checkbox fullscreenCheckbox = new Checkbox();
         Button testOrConfirmButton = new Button();
+        Button optionsConfirmButton;
         ListBox resolutionList = new ListBox();
         ListBox qualityList = new ListBox();
 
@@ -151,7 +153,6 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         {
             AllowCancel = false;
             allowFreeScaling = false;
-            LoadResources();
 
             // Add exit button
             Button exitButton = new Button();
@@ -204,6 +205,11 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
                 InputManager.Instance.EnableController = DaggerfallUnity.Settings.EnableController;
             }
 
+            // Start (Escape binding) acts as Play on the Options stage.
+            if (currentStage == SetupStages.Options && optionsConfirmButton != null &&
+                InputManager.Instance.GetKeyUp(KeyCode.Escape))
+                OptionsConfirmButton_OnMouseClick(optionsConfirmButton, Vector2.zero);
+
             // Move to next setup stage
             if (moveNextStage)
             {
@@ -214,7 +220,14 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
         void ShowGameFolderStage()
         {
-            // Set temporary background texture
+            // Set temporary background texture. Loaded lazily: the wizard is
+            // pushed at startup even when the game path is already valid, and
+            // the title screen is only ever visible on the folder stage. A
+            // 1920x1040 RGB24 surface otherwise stays resident for the whole
+            // session without ever being drawn.
+            if (titleTexture == null)
+                LoadResources();
+
             if (titleTexture != null)
             {
                 titleTexture.filterMode = DaggerfallUI.Instance.GlobalFilterMode;
@@ -627,7 +640,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             weaponSwingMode = AddSlider(x, "weaponSwingMode", "weaponSwingModeInfo", DaggerfallUnity.Settings.WeaponSwingMode, TextManager.Instance.GetLocalizedTextList("weaponSwingModes", TextCollections.TextSettings));
                         
             // Confirm button
-            Button optionsConfirmButton = new Button();
+            optionsConfirmButton = new Button();
             optionsConfirmButton.Position = new Vector2(0, optionsPanel.InteriorHeight - 15);
             optionsConfirmButton.Size = new Vector2(40, 12);
             optionsConfirmButton.Outline.Enabled = true;
@@ -637,6 +650,22 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             optionsConfirmButton.OnMouseClick += OptionsConfirmButton_OnMouseClick;
             optionsConfirmButton.Hotkey = DaggerfallShortcut.GetBinding(DaggerfallShortcut.Buttons.GameSetupPlay);
             optionsPanel.Components.Add(optionsConfirmButton);
+
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_OPTIMIZATION_MANAGER_DIAGNOSTIC
+            // Keep the stock Play button and setup window in place. The manager
+            // takes temporary UI/input ownership only after explicit selection.
+            Button optimizationManagerButton = new Button();
+            optimizationManagerButton.Position = new Vector2(
+                optionsPanel.InteriorWidth / 2f + optionsConfirmButton.Size.x / 2f + 4f,
+                optionsConfirmButton.Position.y);
+            optimizationManagerButton.Size = new Vector2(66f, 12f);
+            optimizationManagerButton.Outline.Enabled = true;
+            optimizationManagerButton.Label.Text = "Optimization";
+            optimizationManagerButton.BackgroundColor = new Color(0.08f, 0.24f, 0.30f, 0.85f);
+            optimizationManagerButton.OnMouseClick += OptimizationManagerButton_OnMouseClick;
+            optimizationManagerButton.ToolTipText = "Open the Optimization Manager. No cooker job starts automatically.";
+            optionsPanel.Components.Add(optimizationManagerButton);
+#endif
 
             // Restart button
             Button restartButton = new Button();
@@ -905,6 +934,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             dataPathProgressText.TextColor = Color.black;
             dataPathProgressText.ShadowPosition = Vector2.zero;
             dataPathProgressPanel.Components.Add(dataPathProgressText);
+            ScaleWizardText(dataPathProgressPanel);
         }
 
         private void ShowDataPathProgress()
@@ -1191,6 +1221,22 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
                     SceneManager.LoadScene(DaggerfallWorkshop.Game.Utility.SceneControl.GameSceneIndex);
                     break;
             }
+            ScaleWizardText(NativePanel);
+        }
+
+        // The setup wizard is the first screen on the handheld; the shared
+        // walker scales its labels once per component.  DFU_TEXT_SCALE_WIZARD
+        // raises the default without a rebuild.
+        private readonly HashSet<TextLabel> wizardScaledLabels =
+            new HashSet<TextLabel>();
+        private readonly HashSet<ListBox> wizardScaledLists =
+            new HashSet<ListBox>();
+
+        private void ScaleWizardText(BaseScreenComponent component)
+        {
+            PortableRuntimeV2UiTextScale.Apply(component,
+                PortableRuntimeV2UiTextScale.WizardFactor,
+                wizardScaledLabels, wizardScaledLists);
         }
 
         private static string GetText(string key)
@@ -1341,6 +1387,14 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
             SaveOptionsAndContinue();
         }
+
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_OPTIMIZATION_MANAGER_DIAGNOSTIC
+        private void OptimizationManagerButton_OnMouseClick(BaseScreenComponent sender, Vector2 position)
+        {
+            if (optionsPanel.Enabled)
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2OptimizationManager.OpenFromStartupWizard();
+        }
+#endif
 
         private void SaveOptionsAndContinue()
         {

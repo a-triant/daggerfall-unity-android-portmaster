@@ -21,6 +21,7 @@ using DaggerfallWorkshop.Game.Items;
 using DaggerfallWorkshop.Game.UserInterface;
 using DaggerfallWorkshop.Game.Utility;
 using DaggerfallWorkshop.Utility;
+using DaggerfallWorkshop.PortableRuntimeV2;
 using UnityEngine;
 
 namespace DaggerfallWorkshop.Game.UserInterfaceWindows
@@ -145,6 +146,62 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         #region Properties
 
         protected WindowModes WindowMode { get; private set; }
+
+        // R1/R2 are fixed one-shot commands per trade mode (not a cycle),
+        // and are inert in SellMagic; Y is the right-click alternative.
+        static readonly ButtonHintSegment[] hintTradeBuy =
+        {
+            new ButtonHintSegment("Left-Stick", "Cursor"), new ButtonHintSegment("L1/L2", "Tabs"),
+            new ButtonHintSegment("R1", "Buy"), new ButtonHintSegment("R2", "Steal"),
+            new ButtonHintSegment("Y", "Alt"), new ButtonHintSegment("A", "Select"),
+            new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintTradeSell =
+        {
+            new ButtonHintSegment("Left-Stick", "Cursor"), new ButtonHintSegment("L1/L2", "Tabs"),
+            new ButtonHintSegment("R1", "Clear"), new ButtonHintSegment("R2", "Sell"),
+            new ButtonHintSegment("Y", "Alt"), new ButtonHintSegment("A", "Select"),
+            new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintTradeRepair =
+        {
+            new ButtonHintSegment("Left-Stick", "Cursor"), new ButtonHintSegment("L1/L2", "Tabs"),
+            new ButtonHintSegment("R1", "Clear"), new ButtonHintSegment("R2", "Repair"),
+            new ButtonHintSegment("Y", "Alt"), new ButtonHintSegment("A", "Select"),
+            new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintTradeIdentify =
+        {
+            new ButtonHintSegment("Left-Stick", "Cursor"), new ButtonHintSegment("L1/L2", "Tabs"),
+            new ButtonHintSegment("R1", "Clear"), new ButtonHintSegment("R2", "Identify"),
+            new ButtonHintSegment("Y", "Alt"), new ButtonHintSegment("A", "Select"),
+            new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintTradeNone =
+        {
+            new ButtonHintSegment("Left-Stick", "Cursor"), new ButtonHintSegment("L1/L2", "Tabs"),
+            new ButtonHintSegment("A", "Select"), new ButtonHintSegment("B", "Back"),
+        };
+
+        protected override ButtonHintSegment[] ButtonHintSegmentsOverride
+        {
+            get
+            {
+                switch (WindowMode)
+                {
+                    case WindowModes.Buy:
+                        return hintTradeBuy;
+                    case WindowModes.Sell:
+                        return hintTradeSell;
+                    case WindowModes.Repair:
+                        return hintTradeRepair;
+                    case WindowModes.Identify:
+                        return hintTradeIdentify;
+                    default:
+                        return hintTradeNone;
+                }
+            }
+        }
         protected IGuild Guild { get; private set; }
 
         protected List<ItemGroups> ItemTypesAccepted

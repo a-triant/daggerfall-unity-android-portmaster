@@ -25,6 +25,7 @@ using DaggerfallWorkshop.Game.Utility;
 using DaggerfallWorkshop.Game.Serialization;
 using DaggerfallWorkshop.Utility.AssetInjection;
 using DaggerfallWorkshop.Game.Questing;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 {
@@ -189,6 +190,44 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             get { return selectedRegion != -1; }
         }
 
+        // Zoom and drag exist only after a region is opened (and drag only
+        // in the zoomed view), so the hint follows the window state.
+        static readonly ButtonHintSegment[] hintNoRegion =
+        {
+            new ButtonHintSegment("DPad", "Select Region"),
+            new ButtonHintSegment("A", "Open Region"),
+            new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintRegion =
+        {
+            new ButtonHintSegment("Left-Stick", "Cursor"),
+            new ButtonHintSegment("X", "I'm At"),
+            new ButtonHintSegment("Start", "Find"),
+            new ButtonHintSegment("Y", "Zoom In"),
+            new ButtonHintSegment("A", "Travel"),
+            new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintZoomed =
+        {
+            new ButtonHintSegment("Left-Stick", "Cursor"),
+            new ButtonHintSegment("X", "I'm At"),
+            new ButtonHintSegment("Start", "Find"),
+            new ButtonHintSegment("Y", "Zoom Out"),
+            new ButtonHintSegment("R-Stick", "Drag"),
+            new ButtonHintSegment("A", "Travel"),
+            new ButtonHintSegment("B", "Back"),
+        };
+
+        protected override ButtonHintSegment[] ButtonHintSegmentsOverride
+        {
+            get
+            {
+                if (!RegionSelected)
+                    return hintNoRegion;
+                return zoom ? hintZoomed : hintRegion;
+            }
+        }
+
         protected bool MouseOverRegion
         {
             get { return mouseOverRegion != -1; }
@@ -279,6 +318,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             // Add region label
             regionLabel = DaggerfallUI.AddTextLabel(DaggerfallUI.DefaultFont, new Vector2(0, 2), string.Empty, NativePanel);
             regionLabel.HorizontalAlignment = HorizontalAlignment.Center;
+            regionLabel.TextScale = ReadRegionLabelScale();
 
             // Handle clicks
             NativePanel.OnMouseUp += ClickHandler;
@@ -460,6 +500,30 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         #region Setup
 
         // Initial button setup
+        /// <summary>
+        /// Travel-map header scale. The location name is drawn at the top of
+        /// the window; the default is one step larger than the stock label so
+        /// it reads on the 640x480 handheld panel. DFU_TRAVELMAP_LABEL_SCALE
+        /// overrides it without a rebuild.
+        /// </summary>
+        private static float ReadRegionLabelScale()
+        {
+            const float DefaultScale = 1.35f;
+            try
+            {
+                string value = System.Environment.GetEnvironmentVariable("DFU_TRAVELMAP_LABEL_SCALE");
+                float scale;
+                if (!string.IsNullOrEmpty(value) &&
+                    float.TryParse(value, System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out scale))
+                    return System.Math.Max(0.5f, System.Math.Min(2f, scale));
+            }
+            catch
+            {
+            }
+            return DefaultScale;
+        }
+
         void SetupButtons()
         {
             // Exit button

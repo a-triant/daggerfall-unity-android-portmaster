@@ -273,6 +273,10 @@ namespace DaggerfallWorkshop.Game.Utility
 
             // Streaming world terrain distance
             GameManager.Instance.StreamingWorld.TerrainDistance = DaggerfallUnity.Settings.TerrainDistance;
+
+            // Stock startup applies user-selected quality and shadow values first.
+            // Reapply the isolated RK3326 policy after those settings are in place.
+            PortableRuntimeV2RK3326Profile.ApplyNow();
         }
 
         #endregion

@@ -70,13 +70,15 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             NativePanel.BackgroundTexture = nativeTexture;
 
             // Text edit box
-            textBox.Position = new Vector2(80, 5);
-            textBox.Size = new Vector2(214, 7);
+            textBox.Position = new Vector2(80, 4);
+            textBox.Size = new Vector2(214, 9);
+            textBox.Font = DaggerfallUI.LargeFont;
             NativePanel.Components.Add(textBox);
 
             // Random name button
-            randomNameButton = DaggerfallUI.AddButton(new Rect(279, 3, 36, 10), NativePanel);
+            randomNameButton = DaggerfallUI.AddButton(new Rect(275, 3, 40, 10), NativePanel);
             randomNameButton.Label.Text = TextManager.Instance.GetLocalizedText("random");
+            randomNameButton.Label.Font = DaggerfallUI.LargeFont;
             randomNameButton.Label.ShadowColor = Color.black;
             randomNameButton.BackgroundColor = new Color(0.5f, 0.5f, 0.5f, 0.75f);
             randomNameButton.OnMouseClick += RandomNameButton_OnMouseClick;

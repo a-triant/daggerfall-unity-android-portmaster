@@ -1,5 +1,3 @@
-#define DEBUG_SHOW_EDITDISTANCE_TIMES
-
 using System;
 using System.Collections.Generic;
 using UnityEngine;

@@ -14,6 +14,7 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using DaggerfallConnect.Arena2;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop.Game.UserInterface
 {
@@ -115,6 +116,11 @@ namespace DaggerfallWorkshop.Game.UserInterface
                 nextPopDelay = Mathf.Max(nextPopDelay, delayInSeconds);
             TextLabel label = DaggerfallUI.AddTextLabel(DaggerfallUI.DefaultFont, Vector2.zero, text);
             label.HorizontalAlignment = HorizontalAlignment.Center;
+            // The yellow in-world messages ("You see a Knight", "Locked.",
+            // "This lock has nothing to take from you") read badly on this
+            // panel, so they take their own area factor and can be pushed well
+            // above the global one without dragging lists and popups along.
+            label.TextScale = PortableRuntimeV2TextScale.FactorFor("HUD");
             label.Parent = Parent;
             textRows.AddLast(label);
             GameManager.Instance.PlayerEntity.Notebook.AddMessage(text);

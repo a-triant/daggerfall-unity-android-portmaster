@@ -24,10 +24,11 @@ using DaggerfallWorkshop;
 using DaggerfallWorkshop.Utility;
 using DaggerfallWorkshop.Utility.AssetInjection;
 using DaggerfallWorkshop.Game.Player;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop.Game.UserInterface
 {
-    public class DaggerfallTalkWindow : DaggerfallPopupWindow
+    public class DaggerfallTalkWindow : DaggerfallPopupWindow, IStickScrollable
     {
         protected const string talkWindowImgName    = "TALK01I0.IMG";
         protected const string talkCategoriesImgName = "TALK02I0.IMG";
@@ -91,6 +92,39 @@ namespace DaggerfallWorkshop.Game.UserInterface
         };
         protected TalkTone selectedTalkTone = TalkTone.Normal;
 
+        // B steps back only while a child topic list is open; at the top
+        // level it closes the conversation.
+        static readonly ButtonHintSegment[] hintTalkBack =
+        {
+            new ButtonHintSegment("L1/L2", "Topic"), new ButtonHintSegment("R1/R2", "Tone"),
+            new ButtonHintSegment("R-Stick", "Scroll"), new ButtonHintSegment("A", "Select"),
+            new ButtonHintSegment("B", "Back"),
+        };
+        static readonly ButtonHintSegment[] hintTalkClose =
+        {
+            new ButtonHintSegment("L1/L2", "Topic"), new ButtonHintSegment("R1/R2", "Tone"),
+            new ButtonHintSegment("R-Stick", "Scroll"), new ButtonHintSegment("A", "Select"),
+            new ButtonHintSegment("B", "Close"),
+        };
+
+        protected bool TalkSubListOpen
+        {
+            get
+            {
+                if (listCurrentTopics == null || listCurrentTopics.Count == 0)
+                    return false;
+                TalkManager.ListItem first = listCurrentTopics[0];
+                return first != null &&
+                    first.type == TalkManager.ListItemType.NavigationBack &&
+                    first.listParentItems != null;
+            }
+        }
+
+        protected override ButtonHintSegment[] ButtonHintSegmentsOverride
+        {
+            get { return TalkSubListOpen ? hintTalkBack : hintTalkClose; }
+        }
+
         static public int TalkToneToIndex(TalkTone talkTone)
         {
             switch (talkTone)
@@ -151,6 +185,55 @@ namespace DaggerfallWorkshop.Game.UserInterface
         protected TextLabel textlabelPlayerSays;
         protected string currentQuestion = "";
         protected int selectionIndexLastUsed = -1;
+
+        // Index of the group item we descended from, so returning through
+        // "Previous list" lands back on it instead of the first row.
+        protected int topicReturnIndex = -1;
+
+        // Bounded state-change log counters for the topic list.
+        private int diagBudget = 80;
+        private int diagLastSelected = -2;
+        private int diagLastHighlighted = -2;
+
+        // Lab diagnostics for the prompt label and the topic-list navigation.
+        // Bounded: one line per event, and only while DFU_TALK_LOG=1.
+        private static int talkLogState = -1;
+
+        private static bool TalkLogEnabled
+        {
+            get
+            {
+                if (talkLogState < 0)
+                    talkLogState = System.Environment.GetEnvironmentVariable("DFU_TALK_LOG") == "1" ? 1 : 0;
+                return talkLogState == 1;
+            }
+        }
+
+        private void TalkLog(string what)
+        {
+            if (!TalkLogEnabled)
+                return;
+
+            if (textlabelPlayerSays == null)
+            {
+                Debug.Log("[PRV2 TALK] " + what + " label=null");
+                return;
+            }
+
+            Debug.Log("[PRV2 TALK] " + what +
+                " labelSize=" + textlabelPlayerSays.Size.x.ToString("F0") + "x" + textlabelPlayerSays.Size.y.ToString("F0") +
+                " textWidth=" + textlabelPlayerSays.TextWidth +
+                " textHeight=" + textlabelPlayerSays.TextHeight +
+                " maxWidth=" + textlabelPlayerSays.MaxWidth +
+                " textScale=" + textlabelPlayerSays.TextScale.ToString("F2") +
+                " font=" + (textlabelPlayerSays.Font != null ? "set" : "null") +
+                " textLength=" + (textlabelPlayerSays.Text != null ? textlabelPlayerSays.Text.Length : -1) +
+                " listCount=" + (listCurrentTopics != null ? listCurrentTopics.Count : -1) +
+                " firstType=" + (listCurrentTopics != null && listCurrentTopics.Count > 0 && listCurrentTopics[0] != null
+                    ? listCurrentTopics[0].type.ToString() : "none") +
+                " selected=" + (listboxTopic != null ? listboxTopic.SelectedIndex : -1) +
+                " scroll=" + (listboxTopic != null ? listboxTopic.ScrollIndex : -1));
+        }
 
         // alignment stuff for portrait
         protected Panel panelPortrait = null;
@@ -263,6 +346,7 @@ namespace DaggerfallWorkshop.Game.UserInterface
                 listboxTopic.ClearItems();
 
             SetStartConversation();
+            TalkLog("push");
 
             // Reset scrollbars
             if (verticalScrollBarTopic != null)
@@ -329,6 +413,24 @@ namespace DaggerfallWorkshop.Game.UserInterface
                 if (!string.IsNullOrEmpty(suppressTalkMessage))
                     DaggerfallUI.MessageBox(suppressTalkMessage);
                 return;
+            }
+
+            // Bounded state-change log for the topic list: shows which side
+            // drops the row when the snap takes over after a list rebuild.
+            if (TalkLogEnabled && diagBudget > 0 && listboxTopic != null)
+            {
+                int sel = listboxTopic.SelectedIndex;
+                int hi = listboxTopic.HighlightedIndex;
+                if (sel != diagLastSelected || hi != diagLastHighlighted)
+                {
+                    diagLastSelected = sel;
+                    diagLastHighlighted = hi;
+                    --diagBudget;
+                    Debug.Log("[PRV2 TALK] sel=" + sel + " hi=" + hi +
+                        " scroll=" + listboxTopic.ScrollIndex +
+                        " count=" + listboxTopic.Count +
+                        " top=" + (DaggerfallUI.Instance.UserInterfaceManager.TopWindow == this ? 1 : 0));
+                }
             }
         }
 
@@ -576,8 +678,14 @@ namespace DaggerfallWorkshop.Game.UserInterface
             textlabelPlayerSays = new TextLabel();
             textlabelPlayerSays.Position = new Vector2(123, 8);
             textlabelPlayerSays.Size = new Vector2(124, 38);
+            // Device text factor for the prompt. Scaling this label's TextScale
+            // renders nothing at all (tried 1.25 and 1.5, both blank, while the
+            // stock label is fine), so it switches to DFU's large face instead:
+            // that is an ordinary font instance and does render.
+            if (PortableRuntimeV2TextScale.FactorFor("TALK") > 1.05f)
+                textlabelPlayerSays.Font = DaggerfallUI.LargeFont;
             textlabelPlayerSays.Name = "label_player_says";
-            textlabelPlayerSays.MaxWidth = (int)textlabelPlayerSays.Size.x;
+            textlabelPlayerSays.MaxWidth = 124;
             textlabelPlayerSays.MaxCharacters = -1;
             textlabelPlayerSays.WrapText = true;
             textlabelPlayerSays.WrapWords = true;
@@ -1150,6 +1258,7 @@ namespace DaggerfallWorkshop.Game.UserInterface
             listItem.questionType = TalkManager.QuestionType.Work;
             currentQuestion = TalkManager.Instance.GetQuestionText(listItem, selectedTalkTone);
             textlabelPlayerSays.Text = currentQuestion;
+            TalkLog("question-set");
         }
 
         /// <summary>
@@ -1298,6 +1407,7 @@ namespace DaggerfallWorkshop.Game.UserInterface
                 currentQuestion = "";
 
             textlabelPlayerSays.Text = currentQuestion;
+            TalkLog("question-set");
         }
 
         protected virtual void SetQuestionAnswerPairInConversationListbox(string question, string answer)
@@ -1364,6 +1474,10 @@ namespace DaggerfallWorkshop.Game.UserInterface
                 {
                     selectionIndexLastUsed = -1;
                     SetListboxTopics(ref listboxTopic, listItem.listParentItems);
+                    // Land back on the topic we descended from instead of the
+                    // first row: the group index is still valid in the parent
+                    // list, so the selection keeps its context.
+                    RestoreTopicReturnSelection();
                     DaggerfallUI.Instance.PlayOneShot(SoundClips.ButtonClick);
                 }
             }
@@ -1372,6 +1486,8 @@ namespace DaggerfallWorkshop.Game.UserInterface
                 if (listItem.listChildItems != null)
                 {
                     selectionIndexLastUsed = -1;
+                    topicReturnIndex = index;
+                    TalkLog("descend index=" + index);
                     SetListboxTopics(ref listboxTopic, listItem.listChildItems);
                     DaggerfallUI.Instance.PlayOneShot(SoundClips.ButtonClick);
                 }
@@ -1415,6 +1531,47 @@ namespace DaggerfallWorkshop.Game.UserInterface
 
             listboxTopic.HorizontalScrollIndex = horizontalScrollIndex;
             listboxTopic.Update();
+        }
+
+        public override void CancelWindow()
+        {
+            // B arrives here, through the popup window's back-button handling,
+            // not through the GOODBYE button. While a sub-list is open the first
+            // press steps back one level; only at the top level does it close
+            // the conversation as before.
+            if (StepBackFromSubList())
+                return;
+
+            base.CancelWindow();
+        }
+
+        /// <summary>
+        /// Right-stick scrolling for the dialogue history panel. The list is in
+        /// pixel scroll mode, so a step is a fraction of its visible height; the
+        /// scrollbar is updated without raising its event, the same way the
+        /// list's own scroll callback does it. Returns false at the ends.
+        /// </summary>
+        public bool StickScroll(int steps)
+        {
+            if (steps == 0 || listboxConversation == null)
+                return false;
+
+            int visible = (int)listboxConversation.Size.y;
+            int step = Mathf.Max(4, (int)(visible * 0.12f));
+            int max = Mathf.Max(0, listboxConversation.HeightContent() - visible);
+
+            int before = listboxConversation.ScrollIndex;
+            int next = Mathf.Clamp(before - steps * step, 0, max);
+            if (next == before)
+                return false;
+
+            listboxConversation.ScrollIndex = next;
+            if (verticalScrollBarConversation != null)
+            {
+                verticalScrollBarConversation.SetScrollIndexWithoutRaisingScrollEvent(next);
+                verticalScrollBarConversation.Update();
+            }
+            return true;
         }
 
         protected virtual void VerticalScrollBarConversation_OnScroll()
@@ -1646,14 +1803,94 @@ namespace DaggerfallWorkshop.Game.UserInterface
 
         protected virtual void ButtonGoodbye_OnMouseClick(BaseScreenComponent sender, Vector2 position)
         {
+            // Inside a sub-list the same button first steps back one level, so
+            // the player does not lose the whole conversation when leaving a
+            // group; at the top level it still says goodbye.
+            if (StepBackFromSubList())
+                return;
+
             DaggerfallUI.Instance.PlayOneShot(SoundClips.ButtonClick);
             CloseWindow();
+        }
+
+        /// <summary>
+        /// Selects the group item we descended from, when returning to a parent
+        /// list. Clears the hint so later navigation is unaffected.
+        /// </summary>
+        protected virtual void RestoreTopicReturnSelection()
+        {
+            int index = topicReturnIndex;
+            topicReturnIndex = -1;
+            TalkLog("restore-enter index=" + index + " scrollBefore=" + (listboxTopic != null ? listboxTopic.ScrollIndex : -1));
+            if (index < 0 || index >= listboxTopic.Count)
+                return;
+            listboxTopic.SelectIndex(index);
+
+            // The topic list scrolls in pixels, so selecting alone can leave the
+            // restored row outside the visible window - which is what happened
+            // when the player had scrolled down before entering the group.
+            int top = 0;
+            for (int i = 0; i < index; i++)
+                top += listboxTopic.GetItem(i).textLabel.TextHeight + listboxTopic.RowSpacing;
+            int bottom = top + listboxTopic.GetItem(index).textLabel.TextHeight;
+            int visible = (int)listboxTopic.Size.y;
+            if (top < listboxTopic.ScrollIndex)
+                listboxTopic.ScrollIndex = top;
+            else if (bottom > listboxTopic.ScrollIndex + visible)
+                listboxTopic.ScrollIndex = Mathf.Max(0, bottom - visible);
+
+            if (verticalScrollBarTopic != null)
+            {
+                verticalScrollBarTopic.SetScrollIndexWithoutRaisingScrollEvent(listboxTopic.ScrollIndex);
+                verticalScrollBarTopic.Update();
+            }
+            UpdateScrollButtonsTopic();
+            TalkLog("restored index=" + index + " scrollAfter=" + listboxTopic.ScrollIndex);
+        }
+
+        /// <summary>
+        /// True when the topic list currently shows a child list (its first row
+        /// is the "previous list" navigation entry). Steps back to the parent
+        /// list when so, and reports that the caller should not close.
+        /// </summary>
+        protected virtual bool StepBackFromSubList()
+        {
+            TalkLog("stepback-enter");
+            if (listCurrentTopics == null || listCurrentTopics.Count == 0)
+            {
+                TalkLog("stepback-empty");
+                return false;
+            }
+
+            TalkManager.ListItem first = listCurrentTopics[0];
+            if (first == null || first.type != TalkManager.ListItemType.NavigationBack ||
+                first.listParentItems == null)
+            {
+                TalkLog("stepback-not-child");
+                return false;
+            }
+
+            // Do NOT overwrite topicReturnIndex here: it already holds the index
+            // of this group inside the parent list, captured when we descended.
+            // Writing the child-list selection into it pointed the restore at
+            // the wrong row, which is why returning with B landed somewhere
+            // else and left the parent list scrolled to the top.
+            TalkLog("stepback-do returnIndex=" + topicReturnIndex);
+            SelectTopicFromTopicList(0, true);
+            return true;
         }
 
         protected virtual void ButtonGoodbye_OnKeyboardEvent(BaseScreenComponent sender, Event keyboardEvent)
         {
             if (keyboardEvent.type == EventType.KeyDown)
             {
+                // B arrives here as the button hotkey, not as a mouse click, so
+                // the step-back has to be applied on this path too: inside a
+                // sub-list the first press leaves the group instead of closing
+                // the conversation.
+                if (StepBackFromSubList())
+                    return;
+
                 DaggerfallUI.Instance.PlayOneShot(SoundClips.ButtonClick);
                 isCloseWindowDeferred = true;
             }

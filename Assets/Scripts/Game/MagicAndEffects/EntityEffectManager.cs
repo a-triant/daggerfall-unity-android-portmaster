@@ -24,6 +24,9 @@ using DaggerfallWorkshop.Game.MagicAndEffects.MagicEffects;
 using DaggerfallWorkshop.Game.Formulas;
 using DaggerfallWorkshop.Game.Items;
 using FullSerializer;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Game.MagicAndEffects
 {
@@ -199,9 +202,42 @@ namespace DaggerfallWorkshop.Game.MagicAndEffects
 
         private void Update()
         {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.EntityEffects,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.EntityBackground))
+                return;
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.EntitiesAiEffects))
+            {
+                PortableRuntimeV2SourceTimings.Count(
+                    PortableRuntimeV2SourceTimingCounter.EntityEffectManagerCalls);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.EntityEffectsUpdate))
+            {
+#endif
             // Do nothing if no peer entity, game not in play, or load in progress
             if (!entityBehaviour || !GameManager.Instance.IsPlayingGame() || SaveLoadManager.Instance.LoadInProgress)
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.EntityEffectsUpdate);
+#endif
                 return;
+            }
+
+            PortReconcileCastState();
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordMeaningfulWork(
+                PortableRuntimeV2FrameWorkSubsystem.EntityEffectsUpdate);
+#endif
 
             // Remove any bundles pending deletion
             RemovePendingBundles();
@@ -213,6 +249,10 @@ namespace DaggerfallWorkshop.Game.MagicAndEffects
             refreshModsTimer += Time.deltaTime;
             if (refreshModsTimer > refreshModsDelay)
             {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordExpensiveOperation(
+                    PortableRuntimeV2FrameWorkSubsystem.EntityEffectsUpdate);
+#endif
                 UpdateEntityMods();
                 refreshModsTimer = 0;
             }
@@ -275,6 +315,12 @@ namespace DaggerfallWorkshop.Game.MagicAndEffects
             {
                 CastReadySpell();
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         #endregion
@@ -364,6 +410,29 @@ namespace DaggerfallWorkshop.Game.MagicAndEffects
             readySpellDoesNotCostSpellPoints = false;
         }
 
+        /// <summary>
+        /// Port: a cast whose animation has already finished can never make
+        /// progress, and SetReadySpell/CastReadySpell then refuse every later
+        /// cast for the rest of the session.  Interrupting the animation (a
+        /// window opening, or a rapid book/cast cycle) can leave that state
+        /// behind, so it is reconciled as soon as the animation is idle.
+        /// </summary>
+        void PortReconcileCastState()
+        {
+            if (!castInProgress || !IsPlayerEntity)
+                return;
+
+            FPSSpellCasting casting = GameManager.Instance.PlayerSpellCasting;
+            if (casting != null && casting.IsPlayingAnim)
+                return;
+
+            castInProgress = false;
+            readySpell = null;
+            readySpellCastingCost = 0;
+            instantCast = false;
+            readySpellDoesNotCostSpellPoints = false;
+        }
+
         public void CastNoAnimSpell()
         {
             // Must have a spell loaded
@@ -442,6 +511,9 @@ namespace DaggerfallWorkshop.Game.MagicAndEffects
 
         public void AssignBundle(EntityEffectBundle sourceBundle, AssignBundleFlags flags = AssignBundleFlags.None)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            PortableRuntimeV2DungeonEnemyDormancy.Wake(this);
+#endif
             // Check flags
             bool showNonPlayerFailures = (flags & AssignBundleFlags.ShowNonPlayerFailures) == AssignBundleFlags.ShowNonPlayerFailures;
             bool bypassSavingThrows = (flags & AssignBundleFlags.BypassSavingThrows) == AssignBundleFlags.BypassSavingThrows;

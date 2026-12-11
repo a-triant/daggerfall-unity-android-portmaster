@@ -14,6 +14,7 @@ using System.Linq;
 using System.Collections.Generic;
 using UnityEngine;
 using DaggerfallWorkshop.Game.UserInterface;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 {
@@ -54,6 +55,8 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         List<Panel> pages = new List<Panel>();
         List<Button> pagesButton = new List<Button>();
         Panel bar = new Panel();
+        readonly HashSet<TextLabel> scaledLabels = new HashSet<TextLabel>();
+        readonly HashSet<ListBox> scaledLists = new HashSet<ListBox>();
 
         // Colors
         Color backgroundColor           = new Color(0, 0, 0, 0.7f);
@@ -215,6 +218,10 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             closeButton.OnMouseClick += CloseButton_OnMouseClick;
             closeButton.Hotkey = DaggerfallShortcut.GetBinding(DaggerfallShortcut.Buttons.GameSetupClose);
             NativePanel.Components.Add(closeButton);
+
+            PortableRuntimeV2UiTextScale.Apply(NativePanel,
+                PortableRuntimeV2UiTextScale.AdvancedFactor,
+                scaledLabels, scaledLists);
         }
 
         public override void Update()
@@ -224,6 +231,11 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             if (DaggerfallUI.Instance.HotkeySequenceProcessed == HotkeySequence.HotkeySequenceProcessStatus.NotFound)
             {
                 if (Input.GetKeyDown(KeyCode.Tab))
+                    NextPage();
+                // Controller bumpers flip pages directly: L1 back, R1 forward.
+                else if (Input.GetKeyDown(KeyCode.JoystickButton4))
+                    PreviousPage();
+                else if (Input.GetKeyDown(KeyCode.JoystickButton5))
                     NextPage();
             }
         }
@@ -617,6 +629,19 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             currentPage++;
             if (currentPage == pages.Count)
                 currentPage = 0;
+
+            pages[currentPage].Enabled = true;
+            pagesButton[currentPage].Label.TextColor = pageButtonSelected;
+        }
+
+        private void PreviousPage()
+        {
+            pages[currentPage].Enabled = false;
+            pagesButton[currentPage].Label.TextColor = pageButtonUnselected;
+
+            currentPage--;
+            if (currentPage < 0)
+                currentPage = pages.Count - 1;
 
             pages[currentPage].Enabled = true;
             pagesButton[currentPage].Label.TextColor = pageButtonSelected;

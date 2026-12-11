@@ -84,6 +84,8 @@ namespace DaggerfallWorkshop
         const string sectionStartup = "Startup";
         const string sectionExperimental = "Experimental";
         const string sectionEnhancements = "Enhancements";
+        const string sectionPortableRuntimeV2RK3326 = "PortableRuntimeV2RK3326";
+        const string sectionPortableRuntimeV2UniversalRmb = "PortableRuntimeV2UniversalRmb";
 
         FileIniDataParser iniParser = new FileIniDataParser();
         IniData defaultIniData = null;
@@ -327,6 +329,23 @@ namespace DaggerfallWorkshop
         public float TerrainHeightmapPixelError { get; set; }
         public bool SmallerDungeons { get; set; }
         public int AssetCacheThreshold { get; set; }
+
+        // [PortableRuntimeV2RK3326]
+        public bool RK3326ProfileEnabled { get; set; }
+        public bool RK3326ApplyInEditor { get; set; }
+        public bool RK3326RealtimeShadows { get; set; }
+        public float RK3326ShadowDistance { get; set; }
+        public float RK3326LodBias { get; set; }
+        public float RK3326TerrainNearPixelError { get; set; }
+        public float RK3326TerrainMidPixelError { get; set; }
+        public float RK3326TerrainFarPixelError { get; set; }
+        public float RK3326TerrainMidDistance { get; set; }
+        public float RK3326TerrainFarDistance { get; set; }
+        public int RK3326SkinWeights { get; set; }
+        public bool RK3326DungeonWaterWaves { get; set; }
+        public bool RK3326ExteriorDistanceTiersEnabled { get; set; }
+        public bool UniversalRmbRuntimeEnabled { get; set; }
+        public bool UniversalRmbApplyInEditor { get; set; }
 
         // [Enhancements]
         public bool LypyL_GameConsole { get; set; }
@@ -597,6 +616,22 @@ namespace DaggerfallWorkshop
             SmallerDungeons = GetBool(sectionExperimental, "SmallerDungeons");
             AssetCacheThreshold = GetInt(sectionExperimental, "AssetCacheThreshold", 0, 120);
 
+            RK3326ProfileEnabled = GetBool(sectionPortableRuntimeV2RK3326, "Enabled");
+            RK3326ApplyInEditor = GetBool(sectionPortableRuntimeV2RK3326, "ApplyInEditor");
+            RK3326RealtimeShadows = GetBool(sectionPortableRuntimeV2RK3326, "RealtimeShadows");
+            RK3326ShadowDistance = GetFloat(sectionPortableRuntimeV2RK3326, "ShadowDistance", 0.0f, 80.0f);
+            RK3326LodBias = GetFloat(sectionPortableRuntimeV2RK3326, "LodBias", 0.2f, 2.0f);
+            RK3326TerrainNearPixelError = GetFloat(sectionPortableRuntimeV2RK3326, "TerrainNearPixelError", 1.0f, 100.0f);
+            RK3326TerrainMidPixelError = GetFloat(sectionPortableRuntimeV2RK3326, "TerrainMidPixelError", 1.0f, 100.0f);
+            RK3326TerrainFarPixelError = GetFloat(sectionPortableRuntimeV2RK3326, "TerrainFarPixelError", 1.0f, 100.0f);
+            RK3326TerrainMidDistance = GetFloat(sectionPortableRuntimeV2RK3326, "TerrainMidDistance", 0.0f, 2000.0f);
+            RK3326TerrainFarDistance = GetFloat(sectionPortableRuntimeV2RK3326, "TerrainFarDistance", 0.0f, 4000.0f);
+            RK3326SkinWeights = GetInt(sectionPortableRuntimeV2RK3326, "SkinWeights", 1, 4);
+            RK3326DungeonWaterWaves = GetBool(sectionPortableRuntimeV2RK3326, "DungeonWaterWaves");
+            RK3326ExteriorDistanceTiersEnabled = GetBool(sectionPortableRuntimeV2RK3326, "ExteriorDistanceTiers");
+            UniversalRmbRuntimeEnabled = GetBool(sectionPortableRuntimeV2UniversalRmb, "Enabled");
+            UniversalRmbApplyInEditor = GetBool(sectionPortableRuntimeV2UniversalRmb, "ApplyInEditor");
+
             LypyL_GameConsole = GetBool(sectionEnhancements, "LypyL_GameConsole");
             LypyL_ModSystem = GetBool(sectionEnhancements, "LypyL_ModSystem");
             AssetInjection = GetBool(sectionEnhancements, "AssetInjection");
@@ -792,6 +827,22 @@ namespace DaggerfallWorkshop
             SetBool(sectionExperimental, "SmallerDungeons", SmallerDungeons);
             SetInt(sectionExperimental, "AssetCacheThreshold", AssetCacheThreshold);
 
+            SetBool(sectionPortableRuntimeV2RK3326, "Enabled", RK3326ProfileEnabled);
+            SetBool(sectionPortableRuntimeV2RK3326, "ApplyInEditor", RK3326ApplyInEditor);
+            SetBool(sectionPortableRuntimeV2RK3326, "RealtimeShadows", RK3326RealtimeShadows);
+            SetFloat(sectionPortableRuntimeV2RK3326, "ShadowDistance", RK3326ShadowDistance);
+            SetFloat(sectionPortableRuntimeV2RK3326, "LodBias", RK3326LodBias);
+            SetFloat(sectionPortableRuntimeV2RK3326, "TerrainNearPixelError", RK3326TerrainNearPixelError);
+            SetFloat(sectionPortableRuntimeV2RK3326, "TerrainMidPixelError", RK3326TerrainMidPixelError);
+            SetFloat(sectionPortableRuntimeV2RK3326, "TerrainFarPixelError", RK3326TerrainFarPixelError);
+            SetFloat(sectionPortableRuntimeV2RK3326, "TerrainMidDistance", RK3326TerrainMidDistance);
+            SetFloat(sectionPortableRuntimeV2RK3326, "TerrainFarDistance", RK3326TerrainFarDistance);
+            SetInt(sectionPortableRuntimeV2RK3326, "SkinWeights", RK3326SkinWeights);
+            SetBool(sectionPortableRuntimeV2RK3326, "DungeonWaterWaves", RK3326DungeonWaterWaves);
+            SetBool(sectionPortableRuntimeV2RK3326, "ExteriorDistanceTiers", RK3326ExteriorDistanceTiersEnabled);
+            SetBool(sectionPortableRuntimeV2UniversalRmb, "Enabled", UniversalRmbRuntimeEnabled);
+            SetBool(sectionPortableRuntimeV2UniversalRmb, "ApplyInEditor", UniversalRmbApplyInEditor);
+
             SetBool(sectionEnhancements, "LypyL_GameConsole", LypyL_GameConsole);
             SetBool(sectionEnhancements, "LypyL_ModSystem", LypyL_ModSystem);
             SetBool(sectionEnhancements, "AssetInjection", AssetInjection);
@@ -843,6 +894,27 @@ namespace DaggerfallWorkshop
             Debug.LogFormat("Creating new '{0}' at path '{1}'", SettingsName(), userIniPath);
         }
 
+        /// <summary>
+        /// Keeps the unreadable settings file next to the runtime copy. The
+        /// packaged defaults do not carry the tuned controller sensitivities or
+        /// the Portable Runtime V2 sections, so overwriting without a copy
+        /// loses operator-authored state with no way back.
+        /// </summary>
+        void PreserveRejectedSettingsFile(string userIniPath)
+        {
+            try
+            {
+                string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+                string preserved = userIniPath + ".corrupt-" + stamp;
+                File.Copy(userIniPath, preserved, false);
+                Debug.Log("SettingsManager: preserved unreadable settings as " + preserved);
+            }
+            catch (Exception exception)
+            {
+                Debug.Log("SettingsManager: could not preserve unreadable settings: " + exception.Message);
+            }
+        }
+
         void ReadSettingsFile()
         {
             // Load defaults.ini
@@ -880,6 +952,7 @@ namespace DaggerfallWorkshop
                 catch(Exception)
                 {
                     Debug.Log("Error parsing settings backup. Restoring defaults.");
+                    PreserveRejectedSettingsFile(userIniPath);
                     CreateDefaultSettingsFile(userIniPath);
                     userIniData = iniParser.ReadFile(userIniPath);
                 }
@@ -932,6 +1005,14 @@ namespace DaggerfallWorkshop
 
         void SetData(string sectionName, string valueName, string valueData)
         {
+            string settingId = SettingId(sectionName, valueName);
+            string substituted;
+            if (invalidValueSubstitutes.TryGetValue(settingId, out substituted))
+            {
+                if (valueData == substituted)
+                    return; // never persist a value the file could not provide
+                invalidValueSubstitutes.Remove(settingId);
+            }
             try
             {
                 if (userIniData != null)
@@ -955,16 +1036,57 @@ namespace DaggerfallWorkshop
             SetData(sectionName, valueName, value);
         }
 
+
+        // A present-but-unusable value must not become the clamp minimum and then
+        // be persisted over the previous good value. Track what was substituted
+        // so SaveSettings can leave those keys untouched.
+        readonly System.Collections.Generic.Dictionary<string, string> invalidValueSubstitutes =
+            new System.Collections.Generic.Dictionary<string, string>();
+        readonly System.Collections.Generic.HashSet<string> reportedInvalidValues =
+            new System.Collections.Generic.HashSet<string>();
+
+        static string SettingId(string sectionName, string valueName)
+        {
+            return sectionName + "/" + valueName;
+        }
+
+        string GetDefaultData(string sectionName, string valueName)
+        {
+            try
+            {
+                return defaultIniData[sectionName][valueName];
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        void MarkInvalidValue(string sectionName, string valueName, string substituted)
+        {
+            string id = SettingId(sectionName, valueName);
+            invalidValueSubstitutes[id] = substituted;
+            if (reportedInvalidValues.Add(id))
+                Debug.LogWarningFormat(
+                    "SettingsManager: [{0}]{1} is not a usable value; using the compiled default for this session and leaving the file unchanged.",
+                    sectionName, valueName);
+        }
+
         bool GetBool(string sectionName, string valueName)
         {
             try
             {
                 return bool.Parse(GetData(sectionName, valueName));
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                Debug.LogWarningFormat("GetBool() could not read value [{0}]{1}. Returning False. The exception was '{2}'.", sectionName, valueName, ex.Message);
-                return false;
+                bool fallback = false;
+                string rawDefault = GetDefaultData(sectionName, valueName);
+                if (rawDefault != null && bool.TryParse(rawDefault, out fallback))
+                {
+                }
+                MarkInvalidValue(sectionName, valueName, fallback.ToString());
+                return fallback;
             }
         }
 
@@ -1023,12 +1145,21 @@ namespace DaggerfallWorkshop
             try
             {
                 float value = float.Parse(GetData(sectionName, valueName), NumberStyles.Float, CultureInfo.InvariantCulture);
+                if (float.IsNaN(value) || float.IsInfinity(value))
+                    throw new FormatException("non-finite");
                 return Mathf.Clamp(value, min, max);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                Debug.LogWarningFormat("GetFloat() could not read value [{0}]{1}. Returning {2}. The exception was '{3}'.", sectionName, valueName, min, ex.Message);
-                return min;
+                float fallback = min;
+                string rawDefault = GetDefaultData(sectionName, valueName);
+                float parsed;
+                if (rawDefault != null &&
+                    float.TryParse(rawDefault, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed) &&
+                    !float.IsNaN(parsed) && !float.IsInfinity(parsed))
+                    fallback = Mathf.Clamp(parsed, min, max);
+                MarkInvalidValue(sectionName, valueName, fallback.ToString(CultureInfo.InvariantCulture));
+                return fallback;
             }
         }
 

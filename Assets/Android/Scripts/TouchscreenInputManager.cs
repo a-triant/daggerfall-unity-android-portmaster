@@ -14,6 +14,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine.UI;
 using System.Collections;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop.Game
 {
@@ -74,6 +75,16 @@ namespace DaggerfallWorkshop.Game
         }
         private void Awake()
         {
+            // Portable handheld profiles use physical controls and must not
+            // initialize the Android touchscreen overlay. Disable the root
+            // before Start so child joystick components never load layouts or
+            // cache a touch Canvas camera.
+            if (!ShouldInitializeTouchscreenUi(PortableRuntimeV2PortableHandheldProfile.IsActive))
+            {
+                gameObject.SetActive(false);
+                return;
+            }
+
             if(SetupSingleton()){
                 // we good
             }
@@ -245,7 +256,14 @@ namespace DaggerfallWorkshop.Game
             get { return PlayerPrefs.GetInt("IsTouchscreenInputEnabled", 1) == 1; }
             set { PlayerPrefs.SetInt("IsTouchscreenInputEnabled", value ? 1 : 0); }
         }
-        public static bool IsTouchscreenActive => IsTouchscreenInputEnabled && isMobilePlatform && !_isInDaggerfallGUI;
+        public static bool ShouldInitializeTouchscreenUi(bool portableHandheldProfileActive)
+        {
+            return !portableHandheldProfileActive;
+        }
+
+        public static bool IsTouchscreenActive =>
+            ShouldInitializeTouchscreenUi(PortableRuntimeV2PortableHandheldProfile.IsActive) &&
+            IsTouchscreenInputEnabled && isMobilePlatform && !_isInDaggerfallGUI;
         public static bool IsTouchscreenTouched => IsTouchscreenActive && (axes.Any(p => p.Value != 0) || keys.Any(p => p.Value));
 
         private static Dictionary<int, float> axes = new Dictionary<int, float>();
@@ -257,14 +275,14 @@ namespace DaggerfallWorkshop.Game
         public static void SetAxis(InputManager.AxisActions action, float value) => axes[(int)action] = value;
         public static float GetAxis(InputManager.AxisActions action)
         {
-            if (!isMobilePlatform)
+            if (!ShouldInitializeTouchscreenUi(PortableRuntimeV2PortableHandheldProfile.IsActive) || !isMobilePlatform)
                 return 0;
             return axes.ContainsKey((int)action) ? axes[(int)action] : 0;
         }
         public static void SetKey(KeyCode k, bool value) => keys[(int)InputManager.ConvertJoystickButtonKeyCode(k)] = value;
         public static bool GetKey(KeyCode k)
         {
-            if (!isMobilePlatform)
+            if (!ShouldInitializeTouchscreenUi(PortableRuntimeV2PortableHandheldProfile.IsActive) || !isMobilePlatform)
                 return false;
             return keys.ContainsKey((int)k) && keys[(int)k];
         }

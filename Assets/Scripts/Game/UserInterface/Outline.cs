@@ -120,12 +120,12 @@ namespace DaggerfallWorkshop.Game.UserInterface
 
         void CreateTexture()
         {
-            Color32[] colors = new Color32[1];
-            colors[0] = Color.white;
-
-            outlineTexture = new Texture2D(1, 1);
-            outlineTexture.SetPixels32(colors);
-            outlineTexture.Apply(false, true);
+            // An outline only needs a white 1x1 fill: DrawSides samples the
+            // whole texture (0,0,1,1) and tints it per side. Every Outline used
+            // to allocate its own copy, and DFU discards outlines with the list
+            // items and panels that own them, so each rebuild leaked one 1x1
+            // texture. The shared fill makes the allocation exactly once.
+            outlineTexture = DaggerfallUI.CreateSolidTexture(Color.white, 1);
         }
 
         #endregion

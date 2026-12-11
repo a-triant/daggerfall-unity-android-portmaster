@@ -9,6 +9,7 @@
 // Notes:
 //
 
+using System.Collections.Generic;
 using DaggerfallWorkshop;
 using DaggerfallWorkshop.Game;
 using DaggerfallWorkshop.Utility;
@@ -24,6 +25,8 @@ namespace DaggerfallWorkshop
         [SerializeField]
         [HideInInspector]
         private bool subscribedToEvents = false;
+
+        private static readonly List<string> texturePropertyNames = new List<string>(8);
 
         void Awake()
         {
@@ -86,8 +89,7 @@ namespace DaggerfallWorkshop
                 newMaterial.name = "AutomapBelowSclicePlane injected for: " + curMaterial.name;
                 if (curMaterial.HasProperty(Uniforms.MainTex))
                     newMaterial.SetTexture(Uniforms.MainTex, curMaterial.GetTexture(Uniforms.MainTex));
-                if (curMaterial.HasProperty(Uniforms.BumpMap))
-                    newMaterial.SetTexture(Uniforms.BumpMap, curMaterial.GetTexture(Uniforms.BumpMap));
+                CopyOptionalBumpMap(curMaterial, newMaterial);
                 if (curMaterial.HasProperty(Uniforms.EmissionMap))
                     newMaterial.SetTexture(Uniforms.EmissionMap, curMaterial.GetTexture(Uniforms.EmissionMap));
                 if (curMaterial.HasProperty(Uniforms.EmissionColor))
@@ -102,5 +104,35 @@ namespace DaggerfallWorkshop
             }
             meshRenderer.materials = newMaterials;
         }
+
+        private static bool CopyOptionalBumpMap(Material sourceMaterial, Material destinationMaterial)
+        {
+            if (!HasTextureProperty(sourceMaterial, Uniforms.BumpMap) ||
+                !HasTextureProperty(destinationMaterial, Uniforms.BumpMap))
+            {
+                return false;
+            }
+
+            Texture bumpMap = sourceMaterial.GetTexture(Uniforms.BumpMap);
+            destinationMaterial.SetTexture(Uniforms.BumpMap, bumpMap);
+            return true;
+        }
+
+        private static bool HasTextureProperty(Material material, int propertyId)
+        {
+            if (material == null || !material.HasProperty(propertyId))
+                return false;
+
+            texturePropertyNames.Clear();
+            material.GetTexturePropertyNames(texturePropertyNames);
+            for (int i = 0; i < texturePropertyNames.Count; i++)
+            {
+                if (Shader.PropertyToID(texturePropertyNames[i]) == propertyId)
+                    return true;
+            }
+
+            return false;
+        }
+
     }
 }

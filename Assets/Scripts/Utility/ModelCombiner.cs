@@ -16,6 +16,9 @@ using System.IO;
 using DaggerfallConnect;
 using DaggerfallConnect.Utility;
 using DaggerfallConnect.Arena2;
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_FAR_MESH_STAGE_TRACE
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Utility
 {
@@ -190,7 +193,7 @@ namespace DaggerfallWorkshop.Utility
 
                 // Add to builder
                 int key = MaterialReader.MakeTextureKey((short)sm.TextureArchive, (byte)sm.TextureRecord, (byte)0);
-                AddData(key, ref batchData, matrix);
+                AddData(key, ref batchData, matrix, modelData.DFMesh.ObjectId);
             }
         }
 
@@ -273,6 +276,9 @@ namespace DaggerfallWorkshop.Utility
                 combinedModel.SubMeshes[subMeshIndex++] = sm;
             }
 
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_FAR_MESH_STAGE_TRACE
+            PortableRuntimeV2FarMeshStageTrace.RecordCombinedModel(combinedModel);
+#endif
             Seal();
         }
 
@@ -305,7 +311,7 @@ namespace DaggerfallWorkshop.Utility
         /// <param name="key">Key to combine against.</param>
         /// <param name="batchData">Data to add.</param>
         /// <param name="matrix">Transform to apply</param>
-        private void AddData(int key, ref BatchData batchData, Matrix4x4 matrix)
+        private void AddData(int key, ref BatchData batchData, Matrix4x4 matrix, int modelId = -1)
         {
             // Do nothing if sealed
             if (isSealed)
@@ -335,6 +341,18 @@ namespace DaggerfallWorkshop.Utility
                 batchData.Vertices[i] = position;
                 batchData.Normals[i] = normal;
             }
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_FAR_MESH_STAGE_TRACE
+            if (modelId >= 0)
+            {
+                PortableRuntimeV2FarMeshStageTrace.RecordCombinerSubmesh(
+                    modelId,
+                    key,
+                    matrix,
+                    batchData.Vertices,
+                    batchData.Normals,
+                    batchData.UVs);
+            }
+#endif
 
             // Add new vertices to builder
             int currentVertex = builder.Vertices.Count;

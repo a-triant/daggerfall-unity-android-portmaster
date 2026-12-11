@@ -25,6 +25,7 @@ using DaggerfallWorkshop.Game;
 using DaggerfallWorkshop.Game.Items;
 using DaggerfallWorkshop.Game.Utility;
 using DaggerfallWorkshop.Game.Utility.ModSupport;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop
 {
@@ -255,8 +256,29 @@ namespace DaggerfallWorkshop
         {
             instance = null;
             SetupSingleton();
+            PortableRuntimeV2UniversalRmbRuntimePackage.InitializeRuntimeConfiguration();
+            PortableRuntimeV2RK3326Profile.Initialize();
             SetupArena2Path();
             SetupContentReaders();
+        }
+
+        void OnDestroy()
+        {
+            string releaseMode = Environment.GetEnvironmentVariable("DFU_RELEASE_STALE_READERS");
+            if (string.Equals(releaseMode, "0", StringComparison.Ordinal))
+                return;
+
+            // A scene transition destroys this instance's GameObject while static
+            // event subscribers can still keep the previous UI window stack
+            // reachable. Drop the reader references so the previous instance's
+            // Arena2 archives are not retained a second time in managed memory.
+            reader = null;
+            meshReader = null;
+            materialReader = null;
+            soundReader = null;
+
+            if (Application.isEditor || string.Equals(releaseMode, "1", StringComparison.Ordinal))
+                Debug.Log("DFTFU: released content readers for destroyed DaggerfallUnity instance.");
         }
 
         void Start()
@@ -268,10 +290,41 @@ namespace DaggerfallWorkshop
 
         void Update()
         {
+            if (Application.isPlaying)
+                PortableRuntimeV2RK3326Profile.Tick(Time.unscaledTime);
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.Coordinator))
+            {
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+#if UNITY_EDITOR
+            PortableRuntimeV2RK3326Profile.BeginEditorTierTickStage("game-update-frame-diagnostics");
+#endif
+            PortableRuntimeV2FrameWorkDiagnostics.RecordCallback(
+                PortableRuntimeV2FrameWorkSubsystem.DaggerfallUnityUpdate);
+#if UNITY_EDITOR
+            PortableRuntimeV2RK3326Profile.CompleteEditorTierTickStage("game-update-frame-diagnostics");
+#endif
+#endif
 #if UNITY_EDITOR
             // Check ready every update in editor as code changes can de-instantiate local objects
-            if (!isReady) SetupArena2Path();
-            if (reader == null) SetupContentReaders();
+            if (!isReady)
+            {
+                PortableRuntimeV2RK3326Profile.BeginEditorTierTickStage("game-update-arena2-path");
+                SetupArena2Path();
+                PortableRuntimeV2RK3326Profile.CompleteEditorTierTickStage("game-update-arena2-path");
+            }
+            if (reader == null)
+            {
+                PortableRuntimeV2RK3326Profile.BeginEditorTierTickStage("game-update-content-readers");
+                SetupContentReaders();
+                PortableRuntimeV2RK3326Profile.CompleteEditorTierTickStage("game-update-content-readers");
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
 #endif
         }
 
@@ -506,7 +559,7 @@ namespace DaggerfallWorkshop
         /// </param>
         internal void PruneCache(float overridenThreshold = 0)
         {
-            float assetCacheThreshold = overridenThreshold == 0 ? overridenThreshold : Settings.AssetCacheThreshold;
+            float assetCacheThreshold = overridenThreshold == 0 ? Settings.AssetCacheThreshold : overridenThreshold;
             if (assetCacheThreshold == 0)
                 return;
 

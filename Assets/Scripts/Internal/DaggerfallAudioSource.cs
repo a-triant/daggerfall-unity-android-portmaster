@@ -18,6 +18,9 @@ using DaggerfallConnect;
 using DaggerfallConnect.Utility;
 using DaggerfallConnect.Arena2;
 using UnityEngine.Audio;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop
 {
@@ -88,14 +91,51 @@ namespace DaggerfallWorkshop
 
         void FixedUpdate()
         {
+#if UNITY_EDITOR
+            using DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.Scope fixedUpdateAttributionTiming =
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.BeginScope(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.DaggerfallAudioSource);
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.TimeQuestAudioWeatherResource))
+            {
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.AudioUpdate))
+            {
+#endif
             // Clip needs to be loaded before it can be played.
             // Only try to apply a valid index range.
             if (audioClip == null && SoundIndex >= minIndex && SoundIndex < maxIndex)
                 Apply();
 
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.AudioFull,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Audio))
+                return;
+#endif
             // Handle player checks
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            bool suppressPlayerCheck = DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxFeature.AudioUpdate,
+                this,
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2ToolboxLocality.Audio);
+            if (!suppressPlayerCheck && playerCheck && audioSource && player)
+#else
             if (playerCheck && audioSource && player)
+#endif
             {
+#if UNITY_EDITOR
+                if (!DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution
+                    .ShouldSuppressMeaningfulWork(
+                        DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.DaggerfallAudioSource))
+                {
+#endif
                 bool playerInRange = (Vector3.Distance(transform.position, player.transform.position) <= audioSource.maxDistance);
 
                 audioSource.enabled = playerInRange;
@@ -105,7 +145,16 @@ namespace DaggerfallWorkshop
                 // Handle random play
                 if (audioSource.enabled && playRandomly && Game.GameManager.ClassicUpdate && DFRandom.rand() <= 100)
                     audioSource.Play();
+#if UNITY_EDITOR
+                }
+#endif
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
 #if UNITY_EDITOR

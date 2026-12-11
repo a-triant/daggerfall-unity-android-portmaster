@@ -16,6 +16,9 @@ using UnityEngine;
 using UnityEngine.Rendering.PostProcessing;
 using DaggerfallConnect;
 using DaggerfallConnect.Arena2;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Game
 {
@@ -145,6 +148,17 @@ namespace DaggerfallWorkshop.Game
 
         void Update()
         {
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.TimeQuestAudioWeatherResource))
+            {
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.WeatherUpdate))
+            {
+#endif
             // Do nothing if player inside
             if (GameManager.Instance.PlayerEnterExit.IsPlayerInside)
                 return;
@@ -153,6 +167,12 @@ namespace DaggerfallWorkshop.Game
             //PollWeatherChanges();
             SetSunlightScale();
             UpdateFromClimateArrayCheck();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         public void ClearOvercast()

@@ -276,8 +276,8 @@ namespace DaggerfallWorkshop.Game.UserInterface
                 float h = info.size.y * sdfScale;
 
                 // compute its top-left
-                float x = Rectangle.x 
-                        + g.x * scaleX 
+                float x = Rectangle.x
+                        + (g.x + HorzPixelScrollOffset) * scaleX
                         + info.offset.x * sdfScale;
 
                 float rawDestY = (glyphH + baseline) // Base position relative to TextLabel top

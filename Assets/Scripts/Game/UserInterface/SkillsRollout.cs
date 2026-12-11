@@ -26,6 +26,7 @@ namespace DaggerfallWorkshop.Game.UserInterface
     public class SkillsRollout : Panel
     {
         const int bonusPoolPerSkillGroup = 6;
+        const float skillTextScale = 1.2f;
 
         const int minPrimarySkill = 28;
         const int minMajorSkill = 18;
@@ -186,12 +187,14 @@ namespace DaggerfallWorkshop.Game.UserInterface
             {
                 primarySkillLabels[i] = DaggerfallUI.AddTextLabel(font, skillLabelPos, string.Empty, this);
                 primarySkillLabels[i].Tag = i;
+                primarySkillLabels[i].TextScale = skillTextScale;
                 primarySkillLabels[i].ShadowColor = DaggerfallUI.DaggerfallAlternateShadowColor1;
                 Button button = DaggerfallUI.AddButton(skillLabelPos, skillSelectButtonSize, this);
                 button.Tag = i;
                 button.OnMouseClick += PrimarySkills_OnMouseClick;
 
                 primarySkillValueLabels[i] = DaggerfallUI.AddTextLabel(font, skillValueLabelPos, string.Empty, this);
+                primarySkillValueLabels[i].TextScale = skillTextScale;
                 primarySkillValueLabels[i].ShadowColor = DaggerfallUI.DaggerfallAlternateShadowColor1;
 
                 skillLabelPos.y += 10;
@@ -205,12 +208,14 @@ namespace DaggerfallWorkshop.Game.UserInterface
             {
                 majorSkillLabels[i] = DaggerfallUI.AddTextLabel(font, skillLabelPos, string.Empty, this);
                 majorSkillLabels[i].Tag = i;
+                majorSkillLabels[i].TextScale = skillTextScale;
                 majorSkillLabels[i].ShadowColor = DaggerfallUI.DaggerfallAlternateShadowColor1;
                 Button button = DaggerfallUI.AddButton(skillLabelPos, skillSelectButtonSize, this);
                 button.Tag = i;
                 button.OnMouseClick += MajorSkills_OnMouseClick;
 
                 majorSkillValueLabels[i] = DaggerfallUI.AddTextLabel(font, skillValueLabelPos, string.Empty, this);
+                majorSkillValueLabels[i].TextScale = skillTextScale;
                 majorSkillValueLabels[i].ShadowColor = DaggerfallUI.DaggerfallAlternateShadowColor1;
 
                 skillLabelPos.y += 10;
@@ -224,12 +229,14 @@ namespace DaggerfallWorkshop.Game.UserInterface
             {
                 minorSkillLabels[i] = DaggerfallUI.AddTextLabel(font, skillLabelPos, string.Empty, this);
                 minorSkillLabels[i].Tag = i;
+                minorSkillLabels[i].TextScale = skillTextScale;
                 minorSkillLabels[i].ShadowColor = DaggerfallUI.DaggerfallAlternateShadowColor1;
                 Button button = DaggerfallUI.AddButton(skillLabelPos, skillSelectButtonSize, this);
                 button.Tag = i;
                 button.OnMouseClick += MinorSkills_OnMouseClick;
 
                 minorSkillValueLabels[i] = DaggerfallUI.AddTextLabel(font, skillValueLabelPos, string.Empty, this);
+                minorSkillValueLabels[i].TextScale = skillTextScale;
                 minorSkillValueLabels[i].ShadowColor = DaggerfallUI.DaggerfallAlternateShadowColor1;
 
                 skillLabelPos.y += 10;

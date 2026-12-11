@@ -16,6 +16,7 @@ using DaggerfallConnect;
 using DaggerfallConnect.Utility;
 using DaggerfallConnect.Arena2;
 using DaggerfallWorkshop.Utility.AssetInjection;
+using DaggerfallWorkshop.PortableRuntimeV2;
 
 namespace DaggerfallWorkshop.Utility
 {
@@ -221,15 +222,40 @@ namespace DaggerfallWorkshop.Utility
                 hasReferenceTexture = true;
             }
 
+            // Try to import an albedo texture before decoding CIF so that the
+            // lab-only ASTC probe can skip the stock pixel path when it serves
+            // this key.
+            Texture2D albedoMap;
+            bool albedoImported = TextureReplacement.TryImportTexture(settings.archive, settings.record, settings.frame, TextureMap.Albedo, textureImport, !settings.stayReadable, out albedoMap);
+
+            // Lab-only ASTC override (dormant unless DFU_TEXTURE_ASTC_PROBE=1).
+            // Only used when the stock path would create a mipmapped albedo;
+            // retro mode's no-mip variant keeps the stock texture.
+            Texture2D astcAlbedo = null;
+            if (!albedoImported && hasReferenceTexture && MipMaps)
+                astcAlbedo = PortableRuntimeV2AstcProbe.TryCreateOverride(settings, isSpectral);
+
             // Get starting DFBitmap
             DFSize sz = null;
-            DFBitmap srcBitmap = hasReferenceTexture ? textureFile.GetDFBitmap(settings.record, settings.frame) : null;
+            DFBitmap srcBitmap = null;
 
             // Get albedo Color32 array
             Color32[] albedoColors = null;
 
-            if (hasReferenceTexture)
-            {                
+            // Source pixels are still required for every derived map and for any
+            // stock post-processing. A plain albedo override can skip the decode.
+            bool needsSourcePixels = hasReferenceTexture &&
+                (astcAlbedo == null || isWindow || settings.createNormalMap ||
+                 settings.createEmissionMap || settings.autoEmission ||
+                 settings.sharpen || settings.borderSize > 0);
+
+            if (hasReferenceTexture && !needsSourcePixels)
+                sz = new DFSize(astcAlbedo.width, astcAlbedo.height);
+
+            if (needsSourcePixels)
+            {
+                srcBitmap = textureFile.GetDFBitmap(settings.record, settings.frame);
+
                 if (isSpectral)
                 {
                     // Adjust source bitmap to set spectral grays
@@ -257,14 +283,20 @@ namespace DaggerfallWorkshop.Utility
             }
 
             // Set albedo texture
-            Texture2D albedoMap;
-            bool albedoImported = TextureReplacement.TryImportTexture(settings.archive, settings.record, settings.frame, TextureMap.Albedo, textureImport, !settings.stayReadable, out albedoMap);
             if (!albedoImported && hasReferenceTexture)
             {
-                // Create albedo texture
-                albedoMap = new Texture2D(sz.Width, sz.Height, ParseTextureFormat(alphaTextureFormat), MipMaps);
-                albedoMap.SetPixels32(albedoColors);
-                albedoMap.Apply(true, !settings.stayReadable);
+                if (astcAlbedo != null)
+                {
+                    // Cooked ASTC blob already applied by the probe.
+                    albedoMap = astcAlbedo;
+                }
+                else
+                {
+                    // Create albedo texture
+                    albedoMap = new Texture2D(sz.Width, sz.Height, ParseTextureFormat(alphaTextureFormat), MipMaps);
+                    albedoMap.SetPixels32(albedoColors);
+                    albedoMap.Apply(true, !settings.stayReadable);
+                }
             }
 
             // Adjust mipmap bias of albedo map when retro mode rendering is enabled
@@ -427,6 +459,27 @@ namespace DaggerfallWorkshop.Utility
         {
             GetTextureResults results = new GetTextureResults();
 
+            // P187-246: an archive atlas is deterministic for these options and
+            // expensive to rebuild (full archive read + ETC2 compression).  The
+            // material entry that asked for it is pruned independently, and
+            // mobile-person sprites ask for the same archive from several
+            // material keys, so reuse the finished surface until the world
+            // scope or the memory governor drops it.
+            bool atlasCacheEligible = settings.textureFile == null && settings.archive >= 0;
+            PortableRuntimeV2AtlasCache.Key atlasCacheKey = default(PortableRuntimeV2AtlasCache.Key);
+            if (atlasCacheEligible)
+            {
+                bool effectiveMipMaps = MipMaps;
+                if (DaggerfallUnity.Settings.RetroRenderingMode > 0 &&
+                    !DaggerfallUnity.Settings.UseMipMapsInRetroMode)
+                    effectiveMipMaps = false;
+                atlasCacheKey = PortableRuntimeV2AtlasCache.CreateKey(
+                    settings, alphaTextureFormat, effectiveMipMaps);
+                GetTextureResults cachedResults;
+                if (PortableRuntimeV2AtlasCache.TryGet(atlasCacheKey, out cachedResults))
+                    return cachedResults;
+            }
+
             // Individual textures must remain readable to pack into atlas
             bool stayReadable = settings.stayReadable;
             settings.stayReadable = true;
@@ -517,17 +570,38 @@ namespace DaggerfallWorkshop.Utility
                 results.textureFile = textureFile;
             }
 
-            // Pack albedo textures into atlas and get our rects
-            Texture2D atlasAlbedoMap = new Texture2D(settings.atlasMaxSize, settings.atlasMaxSize, ParseTextureFormat(alphaTextureFormat), MipMaps);
-            Rect[] rects = atlasAlbedoMap.PackTextures(albedoTextures.ToArray(), settings.atlasPadding, settings.atlasMaxSize, !stayReadable);
+            // Pack albedo textures into atlas and get our rects. The stock
+            // path pre-allocates the requested maximum, so PackTextures never
+            // shrinks it. The sizer picks a smaller power-of-two side; if the
+            // packer scales any sprite, this block destroys that atlas and
+            // repacks at the requested maximum, so quality is never reduced.
+            Texture2D[] albedoArray = albedoTextures.ToArray();
+            int atlasSize = PortableRuntimeV2BillboardAtlasSizing.ResolveAtlasSize(
+                albedoArray, settings.atlasPadding, settings.atlasMaxSize);
+            bool makeNoLongerReadable =
+                !stayReadable && !PortableRuntimeV2AtlasFormatPolicy.RequiresReadablePack;
+            Texture2D atlasAlbedoMap = new Texture2D(atlasSize, atlasSize, ParseTextureFormat(alphaTextureFormat), MipMaps);
+            Rect[] rects = atlasAlbedoMap.PackTextures(albedoArray, settings.atlasPadding, atlasSize, makeNoLongerReadable);
+            if (atlasSize < settings.atlasMaxSize &&
+                PortableRuntimeV2BillboardAtlasSizing.HasDownscale(atlasSize, albedoArray, rects))
+            {
+                if (Application.isPlaying)
+                    UnityEngine.Object.Destroy(atlasAlbedoMap);
+                else
+                    UnityEngine.Object.DestroyImmediate(atlasAlbedoMap);
+                atlasSize = settings.atlasMaxSize;
+                atlasAlbedoMap = new Texture2D(atlasSize, atlasSize, ParseTextureFormat(alphaTextureFormat), MipMaps);
+                rects = atlasAlbedoMap.PackTextures(albedoArray, settings.atlasPadding, atlasSize, makeNoLongerReadable);
+            }
+            PortableRuntimeV2BillboardAtlasSizing.VerifyNoDownscale(settings.archive, atlasSize, albedoArray, rects);
 
             // Pack normal textures into atlas
             Texture2D atlasNormalMap = null;
             if (hasNormalMaps)
             {
                 // Normals must be ARGB32
-                atlasNormalMap = new Texture2D(settings.atlasMaxSize, settings.atlasMaxSize, TextureFormat.ARGB32, MipMaps);
-                atlasNormalMap.PackTextures(normalTextures.ToArray(), settings.atlasPadding, settings.atlasMaxSize, !stayReadable);
+                atlasNormalMap = new Texture2D(atlasSize, atlasSize, TextureFormat.ARGB32, MipMaps);
+                atlasNormalMap.PackTextures(normalTextures.ToArray(), settings.atlasPadding, atlasSize, makeNoLongerReadable);
             }
 
             // Pack emission textures into atlas
@@ -536,9 +610,22 @@ namespace DaggerfallWorkshop.Utility
             if (hasEmissionMaps)
             {
                 // Repacking to ensure correct mix of lit and unlit
-                atlasEmissionMap = new Texture2D(settings.atlasMaxSize, settings.atlasMaxSize, ParseTextureFormat(alphaTextureFormat), MipMaps);
-                atlasEmissionMap.PackTextures(emissionTextures.ToArray(), settings.atlasPadding, settings.atlasMaxSize, !stayReadable);
+                atlasEmissionMap = new Texture2D(atlasSize, atlasSize, ParseTextureFormat(alphaTextureFormat), MipMaps);
+                atlasEmissionMap.PackTextures(emissionTextures.ToArray(), settings.atlasPadding, atlasSize, makeNoLongerReadable);
             }
+
+            // Atlas surfaces are the only copies kept alive. The per-record
+            // sources exist solely to be packed: they are created readable, so
+            // each one holds a system copy plus its GPU surface, and nothing
+            // references them after PackTextures returns. Unity does not free
+            // an unreferenced Texture2D until the next UnloadUnusedAssets(), so
+            // a whole archive of source sprites used to stay resident through
+            // the dungeon build and inflate the entry peak. Release them now.
+            ReleasePackedSources(albedoTextures, normalTextures, emissionTextures, settings.archive);
+
+            PortableRuntimeV2AtlasFormatPolicy.Apply(atlasAlbedoMap, settings.archive, "albedo");
+            if (atlasEmissionMap != null)
+                PortableRuntimeV2AtlasFormatPolicy.Apply(atlasEmissionMap, settings.archive, "emission");
 
             // Add to results
             if (results.atlasRects == null) results.atlasRects = new List<Rect>(rects.Length);
@@ -567,7 +654,64 @@ namespace DaggerfallWorkshop.Utility
             results.isAtlasAnimated = hasAnimation;
             results.isEmissive = hasEmissionMaps;
 
+            if (atlasCacheEligible)
+                PortableRuntimeV2AtlasCache.Store(atlasCacheKey, results);
+
             return results;
+        }
+
+        /// <summary>
+        /// Releases the readable per-record textures that were only built to
+        /// feed PackTextures. The atlas owns its own pixels, so these sources
+        /// are dead weight; a texture can appear in more than one list when a
+        /// normal map falls back to the albedo, hence the shared set.
+        /// </summary>
+        private static int packedSourceLogBudget = 60;
+
+        private static void ReleasePackedSources(
+            List<Texture2D> albedo,
+            List<Texture2D> normals,
+            List<Texture2D> emissions,
+            int archive)
+        {
+            HashSet<Texture2D> released = new HashSet<Texture2D>();
+            long bytes = ReleasePackedSources(albedo, released);
+            bytes += ReleasePackedSources(normals, released);
+            bytes += ReleasePackedSources(emissions, released);
+
+            if (released.Count > 0 && packedSourceLogBudget > 0)
+            {
+                packedSourceLogBudget--;
+                Debug.Log("[PRV2 ATLASFMT] released archive=" + archive.ToString() +
+                    " sources=" + released.Count.ToString() +
+                    " kb=" + (bytes / 1024L).ToString());
+            }
+        }
+
+        private static long ReleasePackedSources(List<Texture2D> sources, HashSet<Texture2D> released)
+        {
+            long bytes = 0L;
+            if (sources == null)
+                return bytes;
+
+            for (int i = 0; i < sources.Count; i++)
+            {
+                Texture2D source = sources[i];
+                if (source == null || !released.Add(source))
+                    continue;
+
+                bytes += PortableRuntimeV2TextureByteEstimator.Estimate(source);
+
+                // These textures are created by GetTexture2D for this pack and
+                // are not assets or shared cache entries. DestroyImmediate is
+                // deliberate: a deferred Destroy would keep every archive of
+                // sources resident until the end of the frame, and the whole
+                // dungeon build runs inside one frame, which is exactly the
+                // peak this release exists to remove.
+                UnityEngine.Object.DestroyImmediate(source);
+            }
+            sources.Clear();
+            return bytes;
         }
 
         ///// <summary>

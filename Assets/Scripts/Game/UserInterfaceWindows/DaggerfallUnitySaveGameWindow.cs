@@ -31,7 +31,11 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
     {
         #region UI Rects
 
-        Vector2 mainPanelSize = new Vector2(280, 170);
+        Vector2 mainPanelSize = new Vector2(280, 173);
+        // The save/load window text was stock 1.0 everywhere except the list.
+        // 1.2 keeps the buttons and the name field inside their panels while
+        // making the prompt, input, dates and buttons readable on 640x480.
+        const float SaveLoadUiScale = 1.2f;
 
         #endregion
 
@@ -117,26 +121,28 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
             // Prompt
             promptLabel.ShadowPosition = Vector2.zero;
-            promptLabel.Position = new Vector2(4, 4);
+            promptLabel.Position = new Vector2(4, 3);
+            promptLabel.Font = DaggerfallUI.LargeFont;
             mainPanel.Components.Add(promptLabel);
 
             // Name panel
             Panel namePanel = new Panel();
-            namePanel.Position = new Vector2(4, 12);
-            namePanel.Size = new Vector2(272, 9);
+            namePanel.Position = new Vector2(4, 13);
+            namePanel.Size = new Vector2(272, 10);
             namePanel.Outline.Enabled = true;
             SetBackground(namePanel, namePanelBackgroundColor, "namePanelBackgroundColor");
             mainPanel.Components.Add(namePanel);
 
             // Name input
-            saveNameTextBox.Position = new Vector2(2, 2);
+            saveNameTextBox.Position = new Vector2(2, 1);
+            saveNameTextBox.Font = DaggerfallUI.LargeFont;
             saveNameTextBox.MaxCharacters = 26;
             saveNameTextBox.OnType += SaveNameTextBox_OnType;
             namePanel.Components.Add(saveNameTextBox);
 
             // Save panel
             Panel savesPanel = new Panel();
-            savesPanel.Position = new Vector2(4, 25);
+            savesPanel.Position = new Vector2(4, 26);
             savesPanel.Size = new Vector2(100, 141);
             savesPanel.Outline.Enabled = true;
             mainPanel.Components.Add(savesPanel);
@@ -150,7 +156,13 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             savesList.RowsDisplayed = 16;
             savesList.OnScroll += SavesList_OnScroll;
             savesList.OnSelectItem += SavesList_OnSelectItem;
+            savesList.OnUseSelectedItem += SavesList_OnUseSelectedItem;
             savesList.OnMouseDoubleClick += SaveLoadEventHandler;
+            // Controller A is a single click: a press on the highlighted row has
+            // to open that save, and the list must take the arrow keys even when
+            // the pointer is not hovering it.
+            savesList.UseSelectedOnSameClick = true;
+            savesList.AlwaysAcceptKeyboardInput = true;
             savesPanel.Components.Add(savesList);
 
             // Save scroller
@@ -161,20 +173,21 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             savesPanel.Components.Add(savesScroller);
 
             // Save/Load button
-            goButton.Position = new Vector2(108, 150);
-            goButton.Size = new Vector2(40, 16);
+            goButton.Position = new Vector2(104, 151);
+            goButton.Size = new Vector2(44, 16);
             goButton.Label.ShadowColor = Color.black;
+            goButton.Label.Font = DaggerfallUI.LargeFont;
             SetBackground(goButton, saveButtonBackgroundColor, "saveButtonBackgroundColor");
             goButton.Outline.Enabled = true;
             goButton.OnMouseClick += SaveLoadEventHandler;
             mainPanel.Components.Add(goButton);
 
             // Switch to classic save window button
-            switchClassicButton.Position = new Vector2(172, 150);
-            switchClassicButton.Size = new Vector2(40, 16);
+            switchClassicButton.Position = new Vector2(156, 151);
+            switchClassicButton.Size = new Vector2(44, 16);
             switchClassicButton.Label.Text = TextManager.Instance.GetLocalizedText("classicSave");
-            //switchClassicButton.Label.TextColor = new Color(0.6f, 0.3f, 0.6f);
             switchClassicButton.Label.ShadowColor = Color.black;
+            switchClassicButton.Label.Font = DaggerfallUI.LargeFont;
             SetBackground(switchClassicButton, new Color(0.2f, 0.2f, 0), "switchClassicButtonBackgroundColor");
             switchClassicButton.Outline.Enabled = true;
             switchClassicButton.OnMouseClick += SwitchClassicButton_OnMouseClick;
@@ -182,17 +195,18 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
             // Cancel button
             Button cancelButton = new Button();
-            cancelButton.Position = new Vector2(236, 150);
-            cancelButton.Size = new Vector2(40, 16);
+            cancelButton.Position = new Vector2(208, 151);
+            cancelButton.Size = new Vector2(44, 16);
             cancelButton.Label.Text = TextManager.Instance.GetLocalizedText("cancel");
             cancelButton.Label.ShadowColor = Color.black;
+            cancelButton.Label.Font = DaggerfallUI.LargeFont;
             SetBackground(cancelButton, cancelButtonBackgroundColor, "cancelButtonBackgroundColor");
             cancelButton.Outline.Enabled = true;
             cancelButton.OnMouseClick += CancelButton_OnMouseClick;
             mainPanel.Components.Add(cancelButton);
 
             // Screenshot panel
-            screenshotPanel.Position = new Vector2(108, 25);
+            screenshotPanel.Position = new Vector2(108, 26);
             screenshotPanel.Size = new Vector2(168, 95);
             screenshotPanel.BackgroundTextureLayout = BackgroundLayout.ScaleToFit;
             SetBackground(screenshotPanel, savesListBackgroundColor, "screenshotPanelBackgroundColor");
@@ -201,13 +215,14 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
             // Info panel
             Panel infoPanel = new Panel();
-            infoPanel.Position = new Vector2(108, 122);
+            infoPanel.Position = new Vector2(108, 123);
             infoPanel.Size = new Vector2(168, 26);
             mainPanel.Components.Add(infoPanel);
 
             // Save version
             saveVersionLabel.ShadowColor = Color.black;
             saveVersionLabel.Position = new Vector2(1, 1);
+            saveVersionLabel.Font = DaggerfallUI.LargeFont;
             saveVersionLabel.TextColor = saveFolderColor;
             screenshotPanel.Components.Add(saveVersionLabel);
 
@@ -215,6 +230,7 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             saveFolderLabel.ShadowColor = Color.black;
             saveFolderLabel.HorizontalAlignment = HorizontalAlignment.Right;
             saveFolderLabel.Position = new Vector2(0, 1);
+            saveFolderLabel.Font = DaggerfallUI.LargeFont;
             saveFolderLabel.TextColor = saveFolderColor;
             screenshotPanel.Components.Add(saveFolderLabel);
 
@@ -226,17 +242,20 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             saveTimeLabel.ShadowPosition = Vector2.zero;
             saveTimeLabel.HorizontalAlignment = HorizontalAlignment.Center;
             saveTimeLabel.Position = new Vector2(0, 0);
+            saveTimeLabel.Font = DaggerfallUI.LargeFont;
             infoPanel.Components.Add(saveTimeLabel);
             gameTimeLabel.ShadowPosition = Vector2.zero;
             gameTimeLabel.HorizontalAlignment = HorizontalAlignment.Center;
-            gameTimeLabel.Position = new Vector2(0, 9);
+            gameTimeLabel.Position = new Vector2(0, 10);
+            gameTimeLabel.Font = DaggerfallUI.LargeFont;
             infoPanel.Components.Add(gameTimeLabel);
 
             // Rename save button
-            renameSaveButton.Position = new Vector2(2, 132);
-            renameSaveButton.Size = new Vector2(48, 8);
+            renameSaveButton.Position = new Vector2(2, 129);
+            renameSaveButton.Size = new Vector2(48, 10);
             renameSaveButton.Label.Text = TextManager.Instance.GetLocalizedText("renameSave");
             renameSaveButton.Label.ShadowColor = Color.black;
+            renameSaveButton.Label.Font = DaggerfallUI.LargeFont;
             SetBackground(renameSaveButton, namePanelBackgroundColor, "renameSaveButtonBackgroundColor");
             renameSaveButton.Outline.Enabled = false;
             renameSaveButton.OnMouseClick += RenameSaveButton_OnMouseClick;
@@ -251,20 +270,22 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             mainPanel.Components.Add(loadingLabel);
 
             // Delete save button
-            deleteSaveButton.Position = new Vector2(51, 132);
-            deleteSaveButton.Size = new Vector2(48, 8);
+            deleteSaveButton.Position = new Vector2(51, 129);
+            deleteSaveButton.Size = new Vector2(48, 10);
             deleteSaveButton.Label.Text = TextManager.Instance.GetLocalizedText("deleteSave");
             deleteSaveButton.Label.ShadowColor = Color.black;
+            deleteSaveButton.Label.Font = DaggerfallUI.LargeFont;
             SetBackground(deleteSaveButton, namePanelBackgroundColor, "deleteSaveButtonBackgroundColor");
             deleteSaveButton.Outline.Enabled = false;
             deleteSaveButton.OnMouseClick += DeleteSaveButton_OnMouseClick;
             savesPanel.Components.Add(deleteSaveButton);
 
             // Switch character button
-            switchCharButton.Position = new Vector2(216, 2);
-            switchCharButton.Size = new Vector2(60, 8);
+            switchCharButton.Position = new Vector2(210, 1);
+            switchCharButton.Size = new Vector2(66, 10);
             switchCharButton.Label.Text = TextManager.Instance.GetLocalizedText("switchChar");
             switchCharButton.Label.ShadowColor = Color.black;
+            switchCharButton.Label.Font = DaggerfallUI.LargeFont;
             SetBackground(switchCharButton, saveButtonBackgroundColor, "switchCharButtonBackgroundColor");
             switchCharButton.OnMouseClick += SwitchCharButton_OnMouseClick;
             mainPanel.Components.Add(switchCharButton);
@@ -300,6 +321,18 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         {
             base.OnPop();
 
+            // This window is created fresh for every open (UIWindowFactory),
+            // and the decoded save screenshot - a 640x480 JPG, about 1.2 MB -
+            // is referenced only by this panel. Releasing it here is what stops
+            // every save/load cycle from leaving one more screenshot behind for
+            // the rest of the session. OnPop only runs when the window leaves
+            // the stack; a window pushed on top calls OnPop on nothing and the
+            // panel keeps its screenshot until this window is popped.
+            if (screenshotPanel != null && screenshotPanel.BackgroundTexture)
+                UnityEngine.Object.Destroy(screenshotPanel.BackgroundTexture);
+            if (screenshotPanel != null)
+                screenshotPanel.BackgroundTexture = null;
+
             // Restore previous IME composition mode
             Input.imeCompositionMode = prevIME;
         }
@@ -307,6 +340,12 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
         public override void Update()
         {
             base.Update();
+
+            // Keep the scroller honest about how many rows are actually shown.
+            // DisplayUnits used to be frozen at 16 while the list clamps itself
+            // down for the device text scale, so the bar hid itself and its own
+            // clamp was written back into the list, pinning the view.
+            savesScroller.Reset(savesList.RowsDisplayed, savesList.Count, savesList.ScrollIndex);
 
             if (Input.GetKeyDown(KeyCode.Return) || TouchscreenKeyboardManager.SubmittedInput)
                 SaveLoadEventHandler(null, Vector2.zero);
@@ -374,6 +413,11 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             // Clear info if no save selected
             if (saveNameTextBox.Text.Length == 0 || savesList.SelectedIndex < 0)
             {
+                // The panel owns the decoded screenshot. Dropping the reference
+                // without destroying it kept a 640x480 JPG decode (about 1.2 MB)
+                // alive for every open that ran before a row was selected.
+                if (screenshotPanel.BackgroundTexture)
+                    UnityEngine.Object.Destroy(screenshotPanel.BackgroundTexture);
                 screenshotPanel.BackgroundTexture = null;
                 saveVersionLabel.Text = string.Empty;
                 saveFolderLabel.Text = string.Empty;
@@ -528,7 +572,11 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
         protected virtual void SavesScroller_OnScroll()
         {
-            savesList.ScrollIndex = savesScroller.ScrollIndex;
+            // Only the thumb drags the view. A plain ScrollIndex write from the
+            // list must not be clamped back through the bar, which is what used
+            // to pin the list short of the rows it was showing.
+            if (savesScroller.DraggingThumb)
+                savesList.ScrollIndex = savesScroller.ScrollIndex;
         }
 
         protected virtual void SavesList_OnScroll()
@@ -550,10 +598,28 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
             }
         }
 
+        /// <summary>
+        /// Controller A on a row of the save list. In Load mode that row is the
+        /// save to open, so it loads straight away instead of requiring the
+        /// player to walk the cursor to the Load button; d-pad selection plus A
+        /// is the whole interaction. In Save mode the row only fills the name
+        /// box, which is the existing behaviour and stays untouched.
+        /// </summary>
+        protected virtual void SavesList_OnUseSelectedItem()
+        {
+            SavesList_OnSelectItem();
+            if (mode == Modes.LoadGame && savesList.SelectedIndex >= 0)
+                SaveLoadEventHandler(null, Vector2.zero);
+        }
+
         protected virtual void SavesList_OnSelectItem()
         {
             saveNameTextBox.Text = savesList.SelectedItem;
             UpdateSelectedSaveInfo();
+            // Follow the selection with the view: SelectIndex and SelectNext
+            // only bump the scroll by one row, so a jump or the last row would
+            // otherwise sit outside the visible area.
+            savesList.ScrollToSelected();
         }
 
         protected virtual void RenameSaveButton_OnMouseClick(BaseScreenComponent sender, Vector2 position)

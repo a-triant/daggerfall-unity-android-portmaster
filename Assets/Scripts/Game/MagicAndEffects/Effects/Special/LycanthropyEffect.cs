@@ -262,8 +262,8 @@ namespace DaggerfallWorkshop.Game.MagicAndEffects.MagicEffects
             //    infectionType,
             //    wearingHircineRing,
             //    isTransformed,
-            //    DaggerfallUnity.Instance.WorldTime.Now.MassarLunarPhase,
-            //    DaggerfallUnity.Instance.WorldTime.Now.SecundaLunarPhase);
+            // DaggerfallUnity.Instance.WorldTime.Now.MassarLunarPhase,
+            // DaggerfallUnity.Instance.WorldTime.Now.SecundaLunarPhase);
         }
 
         public override bool GetCustomPaperDollBackgroundTexture(PlayerEntity playerEntity, out Texture2D textureOut)

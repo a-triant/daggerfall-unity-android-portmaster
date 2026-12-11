@@ -4,6 +4,9 @@ using System.Collections;
 using DaggerfallConnect;
 using DaggerfallWorkshop.Game.Utility;
 using DaggerfallWorkshop.Game.Serialization;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS || PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Game
 {
@@ -52,6 +55,7 @@ namespace DaggerfallWorkshop.Game
         private PlayerSpeedChanger speedChanger;
         private FrictionMotor frictionMotor;
         private AcrobatMotor acrobatMotor;
+        private GameManager gameManager;
         private PlayerEnterExit playerEnterExit;
         private PlayerGroundMotor groundMotor;
         private PlayerMoveScanner playerScanner;
@@ -190,6 +194,10 @@ namespace DaggerfallWorkshop.Game
             // Collision fix for when player is levitating but feet are "close enough" to ground to rest
             // This is required as controller physics requires movement to process grounded collision normally
             Ray ray = new Ray(transform.position, Vector3.down);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsRaycasts);
+#endif
             return (Physics.Raycast(ray, controller.height / 2 + 0.2f, DFULayerMasks.CorporealMask));
         }
 
@@ -251,6 +259,13 @@ namespace DaggerfallWorkshop.Game
 
         #region Event Handlers
 
+        void Awake()
+        {
+            // FixedUpdate can run during player reconstruction before Start initializes these references.
+            controller = GetComponent<CharacterController>();
+            playerScanner = GetComponent<PlayerMoveScanner>();
+        }
+
         void Start()
         {
             controller = GetComponent<CharacterController>();
@@ -263,7 +278,8 @@ namespace DaggerfallWorkshop.Game
             frictionMotor = GetComponent<FrictionMotor>();
             acrobatMotor = GetComponent<AcrobatMotor>();
             playerScanner = GetComponent<PlayerMoveScanner>();
-            playerEnterExit = GameManager.Instance.PlayerEnterExit;
+            gameManager = GameManager.Instance;
+            playerEnterExit = gameManager.PlayerEnterExit;
             rappelMotor = GetComponent<RappelMotor>();
             //hangingMotor = GetComponent<HangingMotor>();
 
@@ -274,6 +290,45 @@ namespace DaggerfallWorkshop.Game
       
         void FixedUpdate()
         {
+            // Player reconstruction can schedule physics callbacks before Start
+            // has cached the motor components. Do not run a partial update until
+            // the dependencies used below are available.
+            if (controller == null || playerScanner == null || speedChanger == null ||
+                groundMotor == null || climbingMotor == null || rappelMotor == null ||
+                frictionMotor == null || acrobatMotor == null || playerEnterExit == null ||
+                gameManager == null || gameManager.TransportManager == null)
+            {
+                return;
+            }
+
+#if UNITY_EDITOR
+            using DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.Scope fixedUpdateAttributionTiming =
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution.BeginScope(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.PlayerMotor);
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.PlayerPhysics))
+            {
+                PortableRuntimeV2SourceTimings.Count(
+                    PortableRuntimeV2SourceTimingCounter.PlayerMotorFixedUpdateCalls);
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.PlayerMotorFixedUpdate))
+            {
+#endif
+#if UNITY_EDITOR
+            if (DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateAttribution
+                .ShouldSuppressMeaningfulWork(
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2FixedUpdateOwner.PlayerMotor))
+            {
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.PlayerMotorFixedUpdate);
+                return;
+            }
+#endif
             // Check if on a solid surface
             grounded = (collisionFlags & CollisionFlags.Below) != 0;
 
@@ -290,6 +345,10 @@ namespace DaggerfallWorkshop.Game
                 cancelMovement = false;
                 groundMotor.ClearActivePlatform();
                 acrobatMotor.ClearFallingDamage();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.PlayerMotorFixedUpdate);
+#endif
                 return;
             }
 
@@ -302,14 +361,23 @@ namespace DaggerfallWorkshop.Game
                     freezeMotor = 0;
                     CancelMovement = true;
                 }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.PlayerMotorFixedUpdate);
+#endif
                 return;
             }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordMeaningfulWork(
+                PortableRuntimeV2FrameWorkSubsystem.PlayerMotorFixedUpdate);
+#endif
 
             playerScanner.FindHeadHit(new Ray(controller.transform.position, Vector3.up));
             playerScanner.SetHitSomethingInFront();
 
             // Can only engage climbing/rappel mode when on foot
-            if (GameManager.Instance.TransportManager.IsOnFoot)
+            if (gameManager.TransportManager.IsOnFoot)
             {
                 // Check if should hang
                 //hangingMotor.HangingChecks();
@@ -323,6 +391,10 @@ namespace DaggerfallWorkshop.Game
             if (levitateMotor && (levitateMotor.IsLevitating || levitateMotor.IsSwimming) || climbingMotor.IsClimbing /*|| hangingMotor.IsHanging*/)
             {
                 moveDirection = Vector3.zero;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.PlayerMotorFixedUpdate);
+#endif
                 return;
             }
 
@@ -359,10 +431,27 @@ namespace DaggerfallWorkshop.Game
             acrobatMotor.HitHead(ref moveDirection);
 
             groundMotor.MoveWithMovingPlatform(moveDirection);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         void Update()
         {
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            using (PortableRuntimeV2SourceTimingScope sourceTiming =
+                PortableRuntimeV2SourceTimings.BeginScope(
+                    PortableRuntimeV2SourceTimingBucket.PlayerPhysics))
+            {
+#endif
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            using (PortableRuntimeV2FrameWorkDiagnostics.BeginScope(
+                PortableRuntimeV2FrameWorkSubsystem.PlayerMotorUpdate))
+            {
+#endif
             // Update on water check
             onExteriorWaterMethod = GetOnExteriorWaterMethod();
             onExteriorPathMethod = GetOnExteriorPathMethod();
@@ -373,18 +462,35 @@ namespace DaggerfallWorkshop.Game
             // Do nothing if player levitating - replacement motor will take over movement.
             // Don't return here for swimming because player should still be able to crouch when swimming.
             if (levitateMotor && levitateMotor.IsLevitating)
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+                PortableRuntimeV2FrameWorkDiagnostics.RecordCallbackEarlyReturn(
+                    PortableRuntimeV2FrameWorkSubsystem.PlayerMotorUpdate);
+#endif
                 return;
+            }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordMeaningfulWork(
+                PortableRuntimeV2FrameWorkSubsystem.PlayerMotorUpdate);
+#endif
 
             speedChanger.CaptureInputSpeedAdjustment();
 
             UpdateSmoothFollower();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            }
+#endif
+#if PORTABLE_RUNTIME_V2_SOURCE_TIMINGS
+            }
+#endif
         }
 
         private void UpdateSpeed()
         {
             speed = speedChanger.GetBaseSpeed();
             speedChanger.ApplyInputSpeedAdjustment(ref speed);
-            if (playerEnterExit.IsPlayerSwimming && !GameManager.Instance.PlayerEntity.IsWaterWalking)
+            if (playerEnterExit.IsPlayerSwimming && !gameManager.PlayerEntity.IsWaterWalking)
                 speed = speedChanger.GetSwimSpeed(speed);
         }
 
@@ -427,6 +533,10 @@ namespace DaggerfallWorkshop.Game
         {
             RaycastHit hit;
             Ray ray = new Ray(transform.position, Vector3.down);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsRaycasts);
+#endif
             if (Physics.Raycast(ray, out hit, distance, DFULayerMasks.CorporealMask))
                 return hit.point;
 
@@ -438,6 +548,10 @@ namespace DaggerfallWorkshop.Game
         {
             RaycastHit hit;
             Ray ray = new Ray(transform.position + (Vector3.up * extraHeight), Vector3.down);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsRaycasts);
+#endif
             if (Physics.Raycast(ray, out hit, (controller.height * 2) + extraHeight + extraDistance, DFULayerMasks.CorporealMask))
             {
                 // Position player at hit position plus just over half controller height up
@@ -508,6 +622,10 @@ namespace DaggerfallWorkshop.Game
 
             // Must be outside and actually be standing on a terrain object not some other object (e.g. player ship)
             RaycastHit hit;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsRaycasts);
+#endif
             if (GameManager.Instance.PlayerEnterExit.IsPlayerInside || !Physics.Raycast(transform.position, Vector3.down, out hit, rayDistance * 2, DFULayerMasks.CorporealMask))
             {
                 return false;
@@ -534,6 +652,10 @@ namespace DaggerfallWorkshop.Game
 
             // Must be outside and actually be standing on a terrain object not some other object (e.g. player ship)
             RaycastHit hit;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || PORTABLE_RUNTIME_V2_FRAMEWORK_DIAGNOSTICS
+            PortableRuntimeV2FrameWorkDiagnostics.RecordOperation(
+                PortableRuntimeV2FrameWorkOperation.PhysicsRaycasts);
+#endif
             if (GameManager.Instance.PlayerEnterExit.IsPlayerInside || !Physics.Raycast(transform.position, Vector3.down, out hit, rayDistance * 2, DFULayerMasks.CorporealMask))
             {
                 return false;

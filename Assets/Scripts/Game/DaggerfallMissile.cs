@@ -14,6 +14,9 @@ using System.Collections.Generic;
 using DaggerfallWorkshop.Utility;
 using DaggerfallWorkshop.Game.MagicAndEffects;
 using DaggerfallWorkshop.Game.Entity;
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+using DaggerfallWorkshop.PortableRuntimeV2;
+#endif
 
 namespace DaggerfallWorkshop.Game
 {
@@ -33,6 +36,18 @@ namespace DaggerfallWorkshop.Game
     [RequireComponent(typeof(DaggerfallAudioSource))]
     public class DaggerfallMissile : MonoBehaviour
     {
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+        static bool ShouldSkipDiagnosticPhysicsQuery(DaggerfallEntityBehaviour queryOwner)
+        {
+            if (queryOwner == null || PortableRuntimeV2DiagnosticToolbox.IsPlayerOwner(queryOwner))
+                return false;
+            return PortableRuntimeV2DiagnosticToolbox.ShouldSuppress(
+                PortableRuntimeV2ToolboxFeature.NonPlayerPhysicsQueries,
+                queryOwner,
+                PortableRuntimeV2ToolboxLocality.Enemies);
+        }
+#endif
+
         #region Unity Properties
 
         public float MovementSpeed = 25.0f;                     // Speed missile moves through world
@@ -165,6 +180,20 @@ namespace DaggerfallWorkshop.Game
         #endregion
 
         #region Unity
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private void OnEnable()
+        {
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyRootCulling
+                .MissileActivated();
+        }
+
+        private void OnDisable()
+        {
+            DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyRootCulling
+                .MissileDeactivated();
+        }
+#endif
 
         private void Awake()
         {
@@ -390,6 +419,9 @@ namespace DaggerfallWorkshop.Game
 
         public static DaggerfallEntityBehaviour GetEntityTargetInTouchRange(Vector3 aimPosition, Vector3 aimDirection)
         {
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            return GetEntityTargetInTouchRange(aimPosition, aimDirection, null);
+#else
             // Fire ray along caster facing
             // Origin point of ray is set back slightly to fix issue where strikes against target capsules touching caster capsule do not connect
             RaycastHit hit;
@@ -399,7 +431,45 @@ namespace DaggerfallWorkshop.Game
                 return hit.transform.GetComponent<DaggerfallEntityBehaviour>();
             else
                 return null;
+#endif
         }
+
+#if UNITY_EDITOR || PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+        static DaggerfallEntityBehaviour GetEntityTargetInTouchRange(
+            Vector3 aimPosition,
+            Vector3 aimDirection,
+            DaggerfallEntityBehaviour queryOwner)
+        {
+            // Fire ray along caster facing
+            // Origin point of ray is set back slightly to fix issue where strikes against target capsules touching caster capsule do not connect
+            RaycastHit hit;
+            aimPosition -= aimDirection * 0.1f;
+            Ray ray = new Ray(aimPosition, aimDirection);
+            bool sphereCastHit;
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (ShouldSkipDiagnosticPhysicsQuery(queryOwner))
+            {
+                sphereCastHit = false;
+                hit = default(RaycastHit);
+            }
+            else
+#endif
+                sphereCastHit = Physics.SphereCast(ray, SphereCastRadius, out hit, TouchRange, DFULayerMasks.CorporealMask);
+#if UNITY_EDITOR
+            EnemyMotor motor = queryOwner != null ? queryOwner.GetComponent<EnemyMotor>() : null;
+            if (motor != null)
+                PortableRuntimeV2EnemyPhysicsQueryDiagnostics.Record(
+                    PortableRuntimeV2EnemyPhysicsQuerySite.MissileTouchRangeSphere,
+                    PortableRuntimeV2EnemyPhysicsQueryReason.Default,
+                    motor, null, sphereCastHit, PortableRuntimeV2EnemyPhysicsQueryKind.SphereCast,
+                    ray.origin, ray.direction, ray.direction, TouchRange, SphereCastRadius, DFULayerMasks.CorporealMask);
+#endif
+            if (sphereCastHit)
+                return hit.transform.GetComponent<DaggerfallEntityBehaviour>();
+            else
+                return null;
+        }
+#endif
 
         #endregion
 
@@ -415,7 +485,14 @@ namespace DaggerfallWorkshop.Game
             if (myCollider)
                 myCollider.enabled = false;
 
-            DaggerfallEntityBehaviour entityBehaviour = GetEntityTargetInTouchRange(GetAimPosition(), GetAimDirection());
+            DaggerfallEntityBehaviour entityBehaviour;
+#if UNITY_EDITOR
+            entityBehaviour = GetEntityTargetInTouchRange(GetAimPosition(), GetAimDirection(), caster);
+#elif PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            entityBehaviour = GetEntityTargetInTouchRange(GetAimPosition(), GetAimDirection(), caster);
+#else
+            entityBehaviour = GetEntityTargetInTouchRange(GetAimPosition(), GetAimDirection());
+#endif
             if (entityBehaviour && entityBehaviour != caster)
             {
                 targetEntities.Add(entityBehaviour);
@@ -443,7 +520,27 @@ namespace DaggerfallWorkshop.Game
             transform.position = position;
 
             // Collect AOE targets and ignore duplicates
-            Collider[] overlaps = Physics.OverlapSphere(position, ExplosionRadius);
+            Collider[] overlaps;
+#if PORTABLE_RUNTIME_V2_DIAGNOSTIC_TOOLBOX
+            if (ShouldSkipDiagnosticPhysicsQuery(caster))
+                overlaps = new Collider[0];
+            else
+                overlaps = Physics.OverlapSphere(position, ExplosionRadius);
+#else
+            overlaps = Physics.OverlapSphere(position, ExplosionRadius);
+#endif
+#if UNITY_EDITOR
+            if (caster != null)
+            {
+                EnemyMotor queryOwner = caster.GetComponent<EnemyMotor>();
+                if (queryOwner != null)
+                    PortableRuntimeV2EnemyPhysicsQueryDiagnostics.Record(
+                        PortableRuntimeV2EnemyPhysicsQuerySite.MissileAreaOfEffectOverlap,
+                        PortableRuntimeV2EnemyPhysicsQueryReason.Default,
+                        queryOwner, null, overlaps.Length > 0, PortableRuntimeV2EnemyPhysicsQueryKind.OverlapSphere,
+                        position, Vector3.zero, Vector3.zero, 0f, ExplosionRadius, ~0);
+            }
+#endif
             for (int i = 0; i < overlaps.Length; i++)
             {
                 DaggerfallEntityBehaviour aoeEntity = overlaps[i].GetComponent<DaggerfallEntityBehaviour>();

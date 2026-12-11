@@ -12,6 +12,7 @@
 using UnityEngine;
 using DaggerfallWorkshop.Game.UserInterface;
 using DaggerfallWorkshop.Game.Items;
+using DaggerfallWorkshop.PortableRuntimeV2;
 using DaggerfallWorkshop.Utility;
 
 namespace DaggerfallWorkshop.Game.UserInterfaceWindows
@@ -174,6 +175,11 @@ namespace DaggerfallWorkshop.Game.UserInterfaceWindows
 
             midScreenTextLabel.HorizontalAlignment = HorizontalAlignment.Center;
             midScreenTextLabel.Position = new Vector2(0, midScreenTextDefaultY);
+            // Same device factor as the popup text. Both carry the yellow
+            // in-world notices (PopupText stacks several lines, this one shows
+            // a single message), so they have to grow together or one of them
+            // stays unreadable.
+            midScreenTextLabel.TextScale = PortableRuntimeV2TextScale.FactorFor("HUD");
             NativePanel.Components.Add(midScreenTextLabel);
 
             placeMarker.Size = new Vector2(640, 400);

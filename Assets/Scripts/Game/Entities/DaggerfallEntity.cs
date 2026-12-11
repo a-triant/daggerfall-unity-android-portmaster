@@ -274,7 +274,21 @@ namespace DaggerfallWorkshop.Game.Entity
         public int ToHitModifier { get { return FormulaHelper.ToHitModifier(stats.LiveAgility); } }
         public int HitPointsModifier { get { return FormulaHelper.HitPointsModifier(stats.LiveEndurance); } }
         public int HealingRateModifier { get { return FormulaHelper.HealingRateModifier(stats.LiveEndurance); } }
-        public MobileTeams Team { get { return team; } set { team = value; } }
+        public MobileTeams Team
+        {
+            get { return team; }
+            set
+            {
+                if (team != value && entityBehaviour)
+                {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyDormancy.Wake(entityBehaviour);
+#endif
+                }
+
+                team = value;
+            }
+        }
 
         #endregion
 
@@ -330,6 +344,10 @@ namespace DaggerfallWorkshop.Game.Entity
 
         public virtual int SetHealth(int amount, bool restoreMode = false)
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (amount != currentHealth && entityBehaviour)
+                DaggerfallWorkshop.PortableRuntimeV2.PortableRuntimeV2DungeonEnemyDormancy.Wake(entityBehaviour);
+#endif
             currentHealth = (restoreMode) ? amount : Mathf.Clamp(amount, 0, MaxHealth);
             if (currentHealth <= 0)
                 RaiseOnDeathEvent();
